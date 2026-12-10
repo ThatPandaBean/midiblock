@@ -413,7 +413,8 @@ const WIKI_TEX = {
   magenta_concrete: 'Magenta_Concrete_(texture)_JE1_BE1.png',
   pink_concrete: 'Pink_Concrete_(texture)_JE1_BE1.png',
 };
-const texCss = name => `url("https://minecraft.wiki/images/${encodeURIComponent(WIKI_TEX[name]).replace(/\(/g, '%28').replace(/\)/g, '%29')}")`;
+// single quotes: this value also goes inside a style="..." attribute
+const texCss = name => `url('https://minecraft.wiki/images/${encodeURIComponent(WIKI_TEX[name]).replace(/\(/g, '%28').replace(/\)/g, '%29')}')`;
 try { localStorage.removeItem('midiblock-textures'); } catch { /* textures from an older version of this page */ }
 const nice = name => name.replace(/_/g, ' ');
 let openPicker = null;
