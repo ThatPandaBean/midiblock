@@ -35,7 +35,7 @@ import midi2nb as m, test_midi2nb as t
 tmp = ${JSON.stringify(tmp)}
 t.make_test_midi(os.path.join(tmp, 'song.mid'))
 out = []
-for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop in json.loads(sys.argv[1]):
+for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop, compact in json.loads(sys.argv[1]):
     m.set_blocks(*blk)
     try:
         steps, rep = m.read_notes(os.path.join(tmp, name), rules, tr, hz, sus, swap, keep, cuts, dd)
@@ -44,11 +44,11 @@ for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop in 
         else:
             dropped = m.budget(steps, 2 * arm)
             if dropped: rep['dropped (beat full)'] = dropped
-            b = m.build_song(steps, hz, row, arm, loop)
+            b = m.build_song(steps, hz, row, arm, loop, compact)
         f = os.path.join(tmp, 'o.schem'); m.write_schem(b, f)
         key = lambda d: {f'{x},{y},{z}': v for (x, y, z), v in d.items()}
         out.append({'rep': dict(rep), 'blocks': key(b.blocks), 'fire': key(b.fire), 'gt': key(b.note_gt),
-                    'mcf': m.mcfunction(b), 'mat': list(m.materials(b).items()), 'period': getattr(b, 'loop_period', None),
+                    'mcf': m.mcfunction(b), 'mat': list(m.materials(b).items()), 'period': getattr(b, 'loop_period', None), 'repeat': key(getattr(b, 'repeat', {})), 'rings': getattr(b, 'rings', []),
                     'nbt': base64.b64encode(gzip.decompress(open(f, 'rb').read())).decode()})
     except SystemExit as e:
         out.append({'error': str(e)})
@@ -100,9 +100,17 @@ cases.push(                                            // the loop lever (both w
   ['song.mid', {}, 0, 32, 1, 20, 0, true, null, [], false, 'snake', [null, null, null], true],     // tiny arms
   ['song.mid', {}, 0, 0, 4, 20, 0.5, true, null, [], false, 'track', ['pink_stained_glass', 'quartz_block', null, INST], false],
 );
+for (const c of cases) c.push(false);
+cases.push(                                            // reuse repeats: rings for sections played back to back
+  ['song.mid', {}, 0, 32, 7, 10, 0, true, null, [], false, 'snake', [null, null, null], false, true],
+  ['song.mid', {}, 0, 32, 7, 10, 0.5, true, null, [], false, 'snake', ['glass', null, null], true, true],
+  ['song.mid', {}, 0, 20, 4, 10, 0, true, [0, 30], [], false, 'snake', [null, null, null], false, true],
+  ['song.mid', {}, 0, 32, 7, 20, 0.5, true, null, [], false, 'snake', [null, null, null], false, true],   // two snakes: no rings
+  ['hand.mid', {}, 0, 32, 7, 10, 0, true, null, [], false, 'snake', [null, null, null], false, true],
+);
 const ref = JSON.parse(execFileSync('python', ['-c', py, JSON.stringify(cases)], { encoding: 'utf8', maxBuffer: 1 << 28 }));
 
-for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop]] of cases.entries()) {
+for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop, compact]] of cases.entries()) {
   const r = ref[i];
   let mine;
   M.setBlocks(...blk);
@@ -115,10 +123,10 @@ for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, b
     else {
       const dropped = M.budget(steps, 2 * arm);
       if (dropped) rep['dropped (beat full)'] = dropped;
-      b = M.buildSong(steps, hz, row, arm, loop);
+      b = M.buildSong(steps, hz, row, arm, loop, compact);
     }
     mine = { rep, blocks: Object.fromEntries(b.blocks), fire: Object.fromEntries(b.fire), gt: Object.fromEntries(b.noteGt),
-      mcf: M.mcfunction(b), mat: [...M.materials(b)], period: b.loopPeriod ?? null, nbt: Buffer.from(M.nbt(b).bytes).toString('base64') };
+      mcf: M.mcfunction(b), mat: [...M.materials(b)], period: b.loopPeriod ?? null, repeat: Object.fromEntries(b.repeat || []), rings: b.rings || [], nbt: Buffer.from(M.nbt(b).bytes).toString('base64') };
   } catch (e) {
     mine = { error: e.message };
   }
@@ -135,6 +143,8 @@ for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, b
   assert.deepEqual(mine.mat, r.mat, `case ${i}: materials differ`);
   assert.equal(mine.nbt, r.nbt, `case ${i}: schematic bytes differ`);
   assert.equal(mine.period, r.period, `case ${i}: loop period differs`);
+  assert.deepEqual(mine.repeat, r.repeat, `case ${i}: repeating note blocks differ`);
+  assert.deepEqual(mine.rings, r.rings, `case ${i}: rings differ`);
   const snakes = Object.values(mine.blocks).some(s => s.startsWith('sticky_piston')) ? 2 : 1;
   console.log(`case ${i} ${name} ${hz} Hz: identical (${Object.keys(mine.blocks).length} blocks, ${Object.keys(mine.fire).length} note blocks, ${snakes} snake(s), report ${JSON.stringify(r.rep)})`);
 }

@@ -129,6 +129,8 @@
     <label>Layout <select id="layout"><option value="track">Minecart track</option><option value="snake">Snake (button only)</option></select></label>
     <small id="layouthelp"></small>
     <label id="looplabel" hidden>Loop lever <input id="loop" type="checkbox"></label>
+    <label id="compactlabel" hidden>Reuse repeats <input id="compact" type="checkbox"></label>
+    <small id="compacthelp" hidden>A section played two or more times in a row is built once, as a ring that plays it again. Needs one snake: 10 Hz, or a song with no notes on odd game ticks.</small>
     <small id="loophelp" hidden>Adds a lever beside the button. Turn it on and the song starts again after it ends; off, it plays once.</small>
     <label id="rowlabel" hidden>Row length <input id="row" type="range" min="16" max="96" step="4" value="32"><output for="row"></output></label>
     <label>Arm length <input id="arm" type="range" min="1" max="13" value="4"><output for="arm"></output></label>
@@ -399,7 +401,7 @@ $('example').onclick = () => {
 };
 
 // ---------- settings ----------
-for (const id of ['hz', 'swap', 'loop']) $(id).onchange = () => rebuild();
+for (const id of ['hz', 'swap', 'loop', 'compact']) $(id).onchange = () => rebuild();
 // building block pickers: same lists as the Python version (nbdata.json)
 // average colors of each block's top texture in Minecraft 26.3 (measured from the game's own textures)
 const BLOCK_COLORS = {
@@ -619,7 +621,7 @@ paintAll();
 
 function showLayout() {
   const track = $('layout').value === 'track';
-  $('rowlabel').hidden = $('looplabel').hidden = $('loophelp').hidden = track;
+  $('rowlabel').hidden = $('looplabel').hidden = $('loophelp').hidden = $('compactlabel').hidden = $('compacthelp').hidden = track;
   $('layouthelp').textContent = track
     ? 'Ride a minecart beside the music: lanes run straight along the rail, out and back. Bigger build, everything stays close to you.'
     : 'Compact snake you stand next to; press the button. Sound comes from wherever the snake is playing.';
@@ -699,13 +701,16 @@ function rebuild() {
     const isTrack = $('layout').value === 'track';
     let dropped = 0, build;
     if (isTrack) build = M.buildTrack(steps, hz, arm);          // big chords spill into more lanes, nothing is dropped
-    else { dropped = M.budget(steps, 2 * arm); build = M.buildSong(steps, hz, +$('row').value, arm, $('loop').checked); }
+    else { dropped = M.budget(steps, 2 * arm); build = M.buildSong(steps, hz, +$('row').value, arm, $('loop').checked, $('compact').checked); }
     const nbt = M.nbt(build);
     const byTime = new Map();                          // song game tick -> note blocks playing then
     for (const [k, gt] of build.noteGt) {
       const [x, , z] = k.split(',').map(Number), st = build.blocks.get(k);
-      if (!byTime.has(gt)) byTime.set(gt, []);
-      byTime.get(gt).push([x, z, st.match(/instrument=(\w+)/)[1], +st.match(/note=(\d+)/)[1]]);
+      const [every, times] = build.repeat.get(k) || [0, 1];            // a ring's note blocks play once per lap
+      for (let j = 0; j < times; j++) {
+        if (!byTime.has(gt + j * every)) byTime.set(gt + j * every, []);
+        byTime.get(gt + j * every).push([x, z, st.match(/instrument=(\w+)/)[1], +st.match(/note=(\d+)/)[1]]);
+      }
     }
     result = { build, nbt, timeline: [...byTime].sort((a, b) => a[0] - b[0]) };
     const ticks = [...steps.keys()].sort((a, b) => a - b), busiest = ticks.reduce((a, t) => steps.get(t).size > steps.get(a).size ? t : a, ticks[0]);
@@ -714,6 +719,12 @@ function rebuild() {
       `Busiest beat: ${steps.get(busiest).size} notes at ${(busiest / hz).toFixed(2)} s`,
       build.track ? `Minecart track: ${build.track.L} blocks each way, ${build.track.lanes} lane${build.track.lanes > 1 ? 's' : ''} (${build.track.even} on even ticks, ${build.track.odd} on odd ticks) on ${build.track.levels} level${build.track.levels > 1 ? 's' : ''}, up to ${build.track.far} blocks from the rail.`
         : twoSnakes ? 'Two snakes (20 Hz): the button starts both.' : 'One snake.'];
+    if ($('compact').checked && !isTrack) {
+      const saved = build.rings.reduce((n, [k, notes]) => n + (k - 1) * notes, 0);
+      lines.push(twoSnakes ? 'Reuse repeats: not used, this song needs two snakes (try 10 Hz).'
+        : build.rings.length ? `Reuse repeats: ${build.rings.length} ring${build.rings.length > 1 ? 's' : ''} replay repeated sections, ${saved} fewer note blocks${build.nudged ? `; ${build.nudged} beats moved 1 tick to match` : ''}.`
+        : 'Reuse repeats: no section of 1.4 s or more is played twice in a row here.');
+    }
     if (build.loopPeriod) {
       const fires = [...build.fire.values()], gap = (build.loopPeriod + Math.min(...fires) - Math.max(...fires)) / 20;
       lines.push(`Loop lever beside the button: turn it on and the song starts again ${gap.toFixed(1)} s after its last note.`);
@@ -1003,7 +1014,7 @@ function showHover(e) {
   let text = '';
   if (n.startsWith('note_block')) {
     const inst = n.match(/instrument=(\w+)/)[1], note = +n.match(/note=(\d+)/)[1], low = M.INSTR[inst].low;
-    text = `Note block: ${inst}, ${note} click${note === 1 ? '' : 's'}${low === null ? '' : ` (${pitchName(low + note)})`}, on ${(b.get(`${x},-1,${z}`) || '').replace(/\[.*/, '').replace(/_/g, ' ')}, plays at ${(result.build.noteGt.get(`${x},0,${z}`) / 20).toFixed(2)} s`;
+    text = `Note block: ${inst}, ${note} click${note === 1 ? '' : 's'}${low === null ? '' : ` (${pitchName(low + note)})`}, on ${(b.get(`${x},-1,${z}`) || '').replace(/\[.*/, '').replace(/_/g, ' ')}, plays at ${(result.build.noteGt.get(`${x},0,${z}`) / 20).toFixed(2)} s${result.build.repeat.has(`${x},0,${z}`) ? ` and again every ${(result.build.repeat.get(`${x},0,${z}`)[0] / 20).toFixed(2)} s, ${result.build.repeat.get(`${x},0,${z}`)[1]} times in all (a ring)` : ''}`;
   } else if (above.startsWith('repeater')) text = `Repeater, ${above.match(/delay=(\d)/)[1]} tick delay`;
   else if (above.startsWith('redstone_wire')) text = 'Redstone dust';
   else if (above.startsWith('powered_rail')) text = x <= 1 ? 'Start rail: put the minecart here' : 'Powered rail (kept on by the redstone block under it)';

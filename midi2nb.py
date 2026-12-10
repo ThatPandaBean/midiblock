@@ -464,16 +464,19 @@ def wire(*dirs):
         f"{s}={'side' if s in sides else 'none'}" for s in ("east", "north", "south", "west")) + ",power=0]"
 
 
-def fill(cells, d):
+def fill(cells, d, must=()):
     """Choose repeaters/dust for path cells so the signal takes exactly d redstone ticks.
-    cells: [(x, z, din, dout)]. Returns [(x, z, din, dout, delay)] (delay 0 = dust) or None."""
+    cells: [(x, z, din, dout)]; must: indexes that have to be repeaters (straight cells).
+    Returns [(x, z, din, dout, delay)] (delay 0 = dust) or None."""
     n = len(cells)
     straight = [c[2] == c[3] for c in cells]
-    if not straight[-1]:
+    if not straight[-1] or any(not straight[i] for i in must):
         return None
-    rep, run = {n - 1}, 0
+    rep, run = {n - 1, *must}, 0
     for i in range(n - 1):
-        if straight[i] and run >= 14:   # signal fades after 15 dust
+        if i in must:
+            run = 0
+        elif straight[i] and run >= 14:   # signal fades after 15 dust
             rep.add(i)
             run = 0
         else:
@@ -526,13 +529,198 @@ def place_step(b, x, z, notes, max_arm, tick, fire):
     return cells
 
 
-def layout(steps, row=32, max_arm=7, start=None, button=True):
+RING_MIN = 14             # redstone ticks: shortest section a ring can repeat (the stop needs this much room)
+
+
+def find_repeats(steps, tol=0, min_gain=6, max_beats=32):
+    """Sections played two or more times back to back. steps: {redstone tick: notes}. A copy may be up to tol
+    ticks early or late per beat: it is moved onto the exact repeat. Returns (steps with copies moved,
+    {first tick: loop}) where loop = {"beats": ticks of the first copy, "k": copies, "P": period, "next": tick
+    of the beat after the last copy}. The loop starts after the longest gap in the section (the ring's seam)."""
+    ticks = sorted(steps)
+    key = [frozenset(steps[t]) for t in ticks]
+    n, moved, loops, i = len(ticks), {}, {}, 0
+    while i < n:
+        best = None
+        for m in range(1, min(max_beats, (n - i) // 2) + 1):
+            P = ticks[i + m] - ticks[i]
+            if P < RING_MIN:
+                continue
+            k = 1
+            while i + (k + 1) * m <= n and all(
+                    key[i + k * m + r] == key[i + r] and abs(ticks[i + k * m + r] - ticks[i + r] - k * P) <= tol
+                    for r in range(m)):
+                k += 1
+            if k < 2 or i + k * m >= n:                       # a ring needs a beat after it
+                continue
+            gaps = [P - (ticks[i + m - 1] - ticks[i])] + [ticks[i + r] - ticks[i + r - 1] for r in range(1, m)]
+            r = max(range(m), key=lambda q: (gaps[q], -q))  # seam after the longest gap
+            copies = k if r == 0 else k - 1
+            gain = (copies - 1) * sum(len(key[i + q]) for q in range(m))
+            if copies >= 2 and gain >= min_gain and (best is None or gain > best[0]):
+                best = (gain, m, k, P, r, copies)
+        if not best:
+            i += 1
+            continue
+        _, m, k, P, r, copies = best
+        new = [ticks[i + q] if q < m else ticks[i + q % m] + (q // m) * P for q in range(k * m)]
+        if any(b <= a for a, b in zip(new, new[1:])) or (i + k * m < n and new[-1] >= ticks[i + k * m]):
+            i += 1
+            continue
+        for q in range(k * m):
+            moved[ticks[i + q]] = new[q]
+        loops[new[r]] = {"beats": new[r:r + m], "k": copies, "P": P, "next": ticks[i + k * m] if r == 0 else new[r + copies * m]}
+        i += k * m
+    out = {moved.get(t, t): v for t, v in steps.items()}
+    return out, loops, sum(1 for a, b in moved.items() if a != b)
+
+
+def place_ring(b, x, z, dx, prev, prefix, loop, steps, max_arm):
+    """Build a repeated section as a ring that plays loop["k"] times, starting from the beat at x (row line z,
+    heading dx), whose pulse left at tick prev. prefix: cells still to place before this one's path.
+    Along the row: path -> S (dust) -> repeater -> J (dust) -> gate (repeater) -> the first half of the beats ->
+    up the right column -> the second half back along the top line, arms outward -> down the left column into J.
+    The bypass leaves S, goes round outside it all and carries the song on. Just after it comes down, two
+    branches (one 4 ticks later) join into a wire that runs back under the ring, in the gap below the row, and
+    locks the gate from below with a 14-tick pulse, just as the pulse would start lap k+1.
+    Returns the new layout state, or None if it can't be built here."""
+    beats, k, P, nxt = loop["beats"], loop["k"], loop["P"], loop["next"]
+    nbeat = len(beats)
+    if nbeat < 2:
+        return None
+    T1 = beats[0]
+    t_s = T1 - 3                                           # S; injection repeater, gate, beat feed: 1 tick each
+    if t_s - prev < 1:
+        return None
+    nb = max(range(-(-nbeat // 2), nbeat), key=lambda q: (beats[q] - beats[q - 1], -q))
+    t = Build()
+    t.step_of, t.repeat = {}, {}
+    m = max(2, math.ceil((t_s - prev) / 4))
+    pre = fill(list(prefix) + [(x + dx * i, z, (dx, 0), (dx, 0)) for i in range(1, m + 1)], t_s - prev)
+    if pre is None:
+        return None
+    place_path(t, pre)
+    xs = x + dx * (m + 1)
+    xj = xs + 2 * dx
+    t.put((xs, 0, z), FLOOR); t.put((xs, 1, z), wire((-dx, 0), (dx, 0), (0, 1)))            # S
+    t.put((xs + dx, 0, z), FLOOR)
+    t.put((xs + dx, 1, z), f"repeater[delay=1,facing={DIRS[(-dx, 0)]},locked=false,powered=false]")
+    t.put((xj, 0, z), FLOOR); t.put((xj, 1, z), wire((-dx, 0), (dx, 0), (0, 1)))            # J
+    t.put((xj + dx, 0, z), FLOOR)                                                              # the gate
+    t.put((xj + dx, 1, z), f"repeater[delay=1,facing={DIRS[(-dx, 0)]},locked=false,powered=false]")
+
+    def beat(bx, zz, tick):
+        before = set(t.fire)
+        r = place_step(t, bx, zz, steps[tick], max_arm, tick, 2 * tick)
+        for pos in set(t.fire) - before:
+            t.step_of[pos] = tick
+            t.repeat[pos] = (2 * P, k)
+        return r
+
+    # bottom line, first lap at the beats' own ticks (J is reached at T1 - 2, the gate output at T1 - 1)
+    bx, reach, cur = xj + dx, 0, T1 - 1
+    for q in range(nb):
+        d = beats[q] - cur
+        mm = 1 if q == 0 else max(2, math.ceil(d / 4))
+        seg = fill([(bx + dx * i, z, (dx, 0), (dx, 0)) for i in range(1, mm + 1)], d)
+        if seg is None:
+            return None
+        place_path(t, seg)
+        bx += dx * (mm + 1)
+        reach = max(reach, beat(bx, z, beats[q]))
+        cur = beats[q]
+    zt = z + max(reach + 2, 4)                             # the top line, 1 empty block outside the bottom arms
+    xc = bx + 4 * dx                                       # the ring's right column
+    up = [(bx + dx * i, z, (dx, 0), (dx, 0)) for i in (1, 2, 3)] + [(xc, z, (dx, 0), (0, 1))]
+    up += [(xc, zz, (0, 1), (0, 1)) for zz in range(z + 1, zt)] + [(xc, zt, (0, 1), (-dx, 0))]
+    up += [(xc - dx, zt, (-dx, 0), (-dx, 0)), (xc - 2 * dx, zt, (-dx, 0), (-dx, 0))]
+    seg = fill(up, beats[nb] - cur)
+    if seg is None:
+        return None
+    place_path(t, seg)
+    tx = xc - 3 * dx
+    top = beat(tx, zt, beats[nb])
+    cur = beats[nb]
+    for q in range(nb + 1, nbeat):
+        d = beats[q] - cur
+        mm = max(2, math.ceil(d / 4))
+        seg = fill([(tx - dx * i, zt, (-dx, 0), (-dx, 0)) for i in range(1, mm + 1)], d)
+        if seg is None:
+            return None
+        place_path(t, seg)
+        tx -= dx * (mm + 1)
+        top = max(top, beat(tx, zt, beats[q]))
+        cur = beats[q]
+    if dx * (tx - xj) < 3:
+        return None
+    down = [(xx, zt, (-dx, 0), (-dx, 0)) for xx in range(tx - dx, xj, -dx)] + [(xj, zt, (-dx, 0), (0, -1))]
+    down += [(xj, zz, (0, -1), (0, -1)) for zz in range(zt - 1, z, -1)]
+    back = P - (cur - T1) - 2                              # back into J: J -> beat 1 takes 2
+    if back == 0 and len(down) + 1 <= 15:                  # plain dust, powered by the last beat block itself
+        seg = [(*c, 0) for c in down]
+    else:
+        seg = fill(down, back) if back > 0 else None
+    if seg is None:
+        return None
+    place_path(t, seg)
+    # the bypass, round the outside; it reaches the corner below its right column at tc
+    xb, zb = xc + 4 * dx, zt + top + 2
+    A = (T1 - 2) + k * P                                   # the pulse reaches J (and the gate input) for lap k+1
+    under = [(xx, z - 2, (-dx, 0), (-dx, 0)) for xx in range(xb, xj + dx, -dx)] + [(xj + dx, z - 2, (-dx, 0), (0, 1))]
+    under.append((xj + dx, z - 1, (0, 1), (0, 1)))         # L, locking the gate from below
+    # paths that start next to a dust junction begin with a repeater: dust after dust starts 1 weaker
+    umin = next((u for u in range(1, 4 * len(under) + 1) if fill(under, u, must=(0,))), None)
+    if umin is None:
+        return None
+    # the lock reaches the gate U ticks after the joined branches start: window [tc+1+U, tc+15+U) = [A-2, A+12)
+    tc = min(A - 3 - umin, nxt - 7)
+    U = A - 3 - tc
+    useg = fill(under, U, must=(0,))
+    if useg is None or tc - t_s < 1:
+        return None
+    by = [(xs, zz, (0, 1), (0, 1)) for zz in range(z + 1, zb)] + [(xs, zb, (0, 1), (dx, 0))]
+    by += [(xx, zb, (dx, 0), (dx, 0)) for xx in range(xs + dx, xb, dx)] + [(xb, zb, (dx, 0), (0, -1))]
+    by += [(xb, zz, (0, -1), (0, -1)) for zz in range(zb - 1, z, -1)]
+    seg = fill(by, tc - t_s, must=(0,))
+    if seg is None:
+        return None
+    place_path(t, seg)
+    place_path(t, useg)
+    t.put((xb, 0, z), FLOOR); t.put((xb, 1, z), wire((0, 1), (dx, 0)))                        # corner
+    t.put((xb + dx, 0, z), FLOOR); t.put((xb + dx, 1, z), wire((-dx, 0), (dx, 0), (0, -1)))   # branch 1
+    t.put((xb + 2 * dx, 0, z), FLOOR)
+    t.put((xb + 2 * dx, 1, z), f"repeater[delay=4,facing={DIRS[(-dx, 0)]},locked=false,powered=false]")
+    t.put((xb + 3 * dx, 0, z), FLOOR); t.put((xb + 3 * dx, 1, z), wire((-dx, 0), (dx, 0), (0, -1)))  # branch 2
+    t.put((xb + 4 * dx, 0, z), FLOOR)                                                          # the song carries on
+    t.put((xb + 4 * dx, 1, z), f"repeater[delay=1,facing={DIRS[(-dx, 0)]},locked=false,powered=false]")
+    down1 = "repeater[delay=1,facing=south,locked=false,powered=false]"
+    for xx, zz, st in [(xb + dx, z - 1, down1), (xb + 3 * dx, z - 1, down1), (xb + 3 * dx, z - 2, wire((0, 1), (-dx, 0))),
+                       (xb + 2 * dx, z - 2, wire((dx, 0), (-dx, 0))), (xb + dx, z - 2, wire((0, 1), (dx, 0), (-dx, 0)))]:
+        t.put((xx, 0, zz), FLOOR); t.put((xx, 1, zz), st)
+    # pulses are 10 ticks: lap k leaves the gate before the lock starts, lap k+1 arrives inside it
+    assert A - P + 11 <= tc + 1 + U and A >= tc + 3 + U and A + 10 <= tc + 13 + U, (A, tc, U, P)
+    mm = max(2, math.ceil((nxt - tc - 5) / 4))
+    if fill([(xb + dx * (4 + i), z, (dx, 0), (dx, 0)) for i in range(1, mm + 1)], nxt - tc - 5) is None:
+        return None                                        # the song could not carry on from the bypass
+    if any(pos in b.blocks and b.blocks[pos] != st for pos, st in t.blocks.items()):
+        return None
+    for pos, st in t.blocks.items():
+        b.put(pos, st)
+    b.fire.update(t.fire); b.step_of.update(t.step_of); b.repeat.update(t.repeat)
+    return {"x": xb + 4 * dx, "prev": tc + 5, "prefix": [], "reach": zb - z}
+
+
+def layout(steps, row=32, max_arm=7, start=None, button=True, loops=None):
     """One snake. steps: {redstone tick: notes}. The start block is powered at redstone tick `start`
-    (default: one tick before the first note)."""
+    (default: one tick before the first note). loops: {first tick: loop} from find_repeats, built as rings."""
     if not steps:
         sys.exit("no notes found in the MIDI file")
     b = Build()
     b.step_of = {}                                     # note position -> step key, for note_gt
+    b.repeat = {}                                      # note position -> (game ticks between plays, plays)
+    b.rings = []                                       # (plays, note blocks) of each ring built
+    loops = loops or {}
+    skip, prefix = set(), []                           # ticks a ring plays; cells left to place after a ring
     reach = 0                                          # how far the current row's arms reach toward +z
     b.put((0, 0, 0), FLOOR)
     b.put((0, 1, 0), START)
@@ -542,11 +730,23 @@ def layout(steps, row=32, max_arm=7, start=None, button=True):
     prev = min(steps) - 1 if start is None else start
     cum = 0                                            # redstone ticks from the start block
     for tick in sorted(steps):
+        if tick in skip:
+            continue
+        if tick in loops and abs(x - row_x0) < row:
+            got = place_ring(b, x, z, dx, prev, prefix, loops[tick], steps, max_arm)
+            if got:
+                lp = loops[tick]
+                skip |= {t + j * lp["P"] for t in lp["beats"] for j in range(lp["k"])}
+                x, prev, prefix = got["x"], got["prev"], got["prefix"]
+                cum = prev
+                reach = max(reach, got["reach"])
+                b.rings.append((lp["k"], sum(len(steps[t]) for t in lp["beats"])))
+                continue
         d = tick - prev
         prev = tick
         path = None
         if abs(x - row_x0) >= row:                     # time to turn: 3 empty blocks past the row's widest arm
-            path = fill(turn_cells(x, z, dx, 3, reach + 4)[0], d)
+            path = fill(prefix + turn_cells(x, z, dx, 3, reach + 4)[0], d)
             if path:
                 z += reach + 4
                 reach = 0
@@ -556,8 +756,9 @@ def layout(steps, row=32, max_arm=7, start=None, button=True):
                 sys.exit(f"no pause of 0.2 s or more to turn the snake about {tick / 10:.1f} s in; try a larger --row")
         if not path:
             m = max(2, math.ceil(d / 4))
-            path = fill([(x + dx * i, z, (dx, 0), (dx, 0)) for i in range(1, m + 1)], d)
+            path = fill(prefix + [(x + dx * i, z, (dx, 0), (dx, 0)) for i in range(1, m + 1)], d)
             x += dx * (m + 1)
+        prefix = []
         place_path(b, path)
         cum += sum(c[4] for c in path)
         before = set(b.fire)
@@ -593,9 +794,10 @@ def gadget(b, ox=0, oz=0, flip=False):
     put(-1, 1, -5, "repeater[delay=1,facing=east,locked=false,powered=true]")       # locks the gate while the button is up
 
 
-def build_song(steps, hz=20, row=32, max_arm=7, loop=False):
+def build_song(steps, hz=20, row=32, max_arm=7, loop=False, compact=False):
     """steps keyed by ticks of 1/hz s. Returns a Build whose note blocks all play at the right time.
-    loop: add a lever that makes the song start again 1 s after its last note."""
+    loop: add a lever that makes the song start again 1 s after its last note.
+    compact: build sections played back to back as rings (one snake only, so 10 Hz or no odd-tick notes)."""
     if not steps:
         sys.exit("no notes found in the MIDI file")
     t0 = min(steps)
@@ -603,7 +805,11 @@ def build_song(steps, hz=20, row=32, max_arm=7, loop=False):
     rel = {(t - t0) * scale: v for t, v in steps.items()}          # song game ticks from the first note
     odd = {g: v for g, v in rel.items() if g % 2}
     if not odd:                                                    # one snake is enough (always at 10 Hz)
-        b = layout({g // 2 + 1: v for g, v in rel.items()}, row, max_arm, start=0)
+        lsteps, loops, nudged = {g // 2 + 1: v for g, v in rel.items()}, {}, 0
+        if compact:                                                # a copy may be 1 song tick off (10 Hz only)
+            lsteps, loops, nudged = find_repeats(lsteps, tol=1 if hz == 10 else 0)
+        b = layout(lsteps, row, max_arm, start=0, loops=loops)
+        b.nudged = nudged
         b.note_gt = {p: (k - 1) * 2 for p, k in b.step_of.items()}
         if loop:
             add_loop(b, max_arm)
@@ -632,6 +838,7 @@ def build_song(steps, hz=20, row=32, max_arm=7, loop=False):
             break
         guess = {r: b.reach.get(r, 0) for r in b.guessed}
     b = best[1]
+    b.repeat, b.rings, b.nudged = {}, [], 0
     if loop:
         add_loop(b, max_arm)
     return b
@@ -761,7 +968,9 @@ def add_loop(b, max_arm):
     pos.append((0, -2))                                # the lever's gate
     cells = [(cx, cz, (cx - pos[i][0], cz - pos[i][1]), (pos[i + 2][0] - cx, pos[i + 2][1] - cz))
              for i, (cx, cz) in enumerate(pos[1:-1])]
-    first, last = min(b.fire.values()), max(b.fire.values())
+    rep = getattr(b, "repeat", {})
+    first = min(b.fire.values())
+    last = max(f + (rep[p][0] * (rep[p][1] - 1) if p in rep else 0) for p, f in b.fire.items())
     # the start block is powered again t_end + 2*d + 4 game ticks after the first time (gate and feed: 2 each)
     d = max(1, -(-(last + LOOP_GAP - first - t_end - 4) // 2))
     while (path := fill(cells, d)) is None:
@@ -1241,6 +1450,9 @@ def main(argv=None):
     p.add_argument("--no-swap", action="store_true", help="move out-of-range notes by octaves instead of swapping instrument")
     p.add_argument("--mcfunction", action="store_true", help="also write setblock commands (.mcfunction)")
     p.add_argument("--loop", action="store_true", help="snake: add a lever beside the button that repeats the song")
+    p.add_argument("--compact", action="store_true",
+                   help="snake: build sections played two or more times in a row once, as a ring that repeats "
+                        "(one snake only: 10 Hz, or 20 Hz without odd-tick notes)")
     p.add_argument("--strictness", choices=list(STRICTNESS), default="standard", help="audio: how sure a note must be")
     p.add_argument("--quiet", type=int, default=0, help="audio: leave out notes quieter than this (0-127)")
     p.add_argument("--max-at-once", type=int, default=9, help="audio: keep only the loudest N notes that start together (9 = any)")
@@ -1288,7 +1500,16 @@ def main(argv=None):
         dropped = budget(steps, 2 * a.max_arm)
         if dropped:
             rep["dropped (beat full)"] = dropped
-        b = build_song(steps, a.hz, a.row, a.max_arm, a.loop)
+        b = build_song(steps, a.hz, a.row, a.max_arm, a.loop, a.compact)
+        if a.compact:
+            if any(s.startswith("sticky_piston") for s in b.blocks.values()):
+                rep["compact"] = "not used: this song needs the two-snake 20 Hz layout (try --hz 10)"
+            elif b.rings:
+                saved = sum((k - 1) * n for k, n in b.rings)
+                rep["compact"] = (f"{len(b.rings)} ring{'s' if len(b.rings) != 1 else ''} replay repeated sections, "
+                                  f"{saved} fewer note blocks" + (f", {b.nudged} beats moved 1 tick to match" if b.nudged else ""))
+            else:
+                rep["compact"] = "no sections repeat back to back (at least 1.4 s long, twice in a row)"
     else:
         b = build_track(steps, a.hz, a.max_arm)                  # big chords spill into more lanes, nothing is dropped
         t = b.track

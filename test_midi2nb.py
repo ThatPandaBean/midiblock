@@ -131,7 +131,8 @@ def run_checks(b, steps):
         side = [bl.get((x + dx, y, z + dz)) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
         assert side.count(m.ARM) == 1, (x, y, z, side)
         assert all(n in (None, m.ARM) or n.startswith("note_block") for n in side), (x, y, z, side)
-    assert notes == sum(len(v) for v in steps.values())
+    plays = notes + sum(k - 1 for _, k in getattr(b, "repeat", {}).values())   # a ring's note blocks play k times
+    assert plays == sum(len(v) for v in steps.values()), (plays, sum(len(v) for v in steps.values()))
     # 3. no two dust pieces touch unless they are meant to connect (dust always joins neighbours)
     for (x, y, z), s in bl.items():
         if s.startswith("redstone_wire"):
@@ -220,6 +221,14 @@ if __name__ == "__main__":
             assert b.blocks[(-3, 2, -2)].startswith("lever") and "gravel" in m.materials(b)
             print(f"ok loop {hz} Hz, row {row}: the song repeats every {b.loop_period / 20:.2f} s ({span / 20:.2f} s of notes)")
         m.set_blocks()
+        # reuse repeats: a section played 3 times in a row becomes one ring whose note blocks play 3 times
+        steps, rep = m.read_notes(mid, {}, hz=10)
+        m.budget(steps, 14)
+        b = m.build_song(steps, 10, row=32, max_arm=7, compact=True)
+        run_checks(b, steps)
+        plain = m.build_song(steps, 10, row=32, max_arm=7)
+        assert b.rings and all(k >= 2 for k, _ in b.rings) and len(b.fire) < len(plain.fire), (b.rings, len(b.fire))
+        print(f"ok reuse repeats: {len(b.rings)} ring(s), {len(plain.fire)} -> {len(b.fire)} note blocks")
         # track layout: exact timing, and every note sits next to where the cart is when it plays
         for hz in (10, 20):
             steps, rep = m.read_notes(mid, {}, hz=hz, sustain=0.5)

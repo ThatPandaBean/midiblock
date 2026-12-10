@@ -331,7 +331,7 @@ function cutter(a, b, cuts) {
 // ---------- layout ----------
 
 class Build {
-  constructor() { this.blocks = new Map(); this.fire = new Map(); this.noteGt = new Map(); this.stepOf = new Map(); }
+  constructor() { this.blocks = new Map(); this.fire = new Map(); this.noteGt = new Map(); this.stepOf = new Map(); this.repeat = new Map(); this.rings = []; this.nudged = 0; }
   put(x, y, z, state) {
     const k = x + ',' + y + ',' + z, old = this.blocks.get(k);
     if (old !== undefined && old !== state) throw Object.assign(new Error(`layout bug: ${k} is ${old}, tried ${state}`), { overlap: true });
@@ -345,14 +345,16 @@ function wire(...dirs) {
   return 'redstone_wire[' + ['east', 'north', 'south', 'west'].map(s => `${s}=${sides.has(s) ? 'side' : 'none'}`).join(',') + ',power=0]';
 }
 
-function fill(cells, d) {
+// must: indexes that have to be repeaters (straight cells)
+function fill(cells, d, must = []) {
   const n = cells.length;
   const straight = cells.map(c => c[2][0] === c[3][0] && c[2][1] === c[3][1]);
-  if (!straight[n - 1]) return null;
-  const rep = new Set([n - 1]);
+  if (!straight[n - 1] || must.some(i => !straight[i])) return null;
+  const mustSet = new Set(must), rep = new Set([n - 1, ...must]);
   let run = 0;
   for (let i = 0; i < n - 1; i++) {
-    if (straight[i] && run >= 14) { rep.add(i); run = 0; } else run += 1;   // signal fades after 15 dust
+    if (mustSet.has(i)) run = 0;
+    else if (straight[i] && run >= 14) { rep.add(i); run = 0; } else run += 1;   // signal fades after 15 dust
     if (run > 15) return null;
   }
   const spare = [];
@@ -397,31 +399,196 @@ function placeStep(b, x, z, notes, maxArm, tick, fire) {
   return cells;
 }
 
+const RING_MIN = 14;      // redstone ticks: shortest section a ring can repeat (the stop needs this much room)
+
+// Sections played two or more times back to back (same as ../midi2nb.py find_repeats). steps: Map(redstone tick ->
+// notes). A copy may be up to tol ticks off per beat: it is moved onto the exact repeat. Returns [steps with copies
+// moved, Map(first tick -> loop {beats, k, P, next}), beats moved]. The loop starts after the section's longest gap.
+function findRepeats(steps, tol = 0, minGain = 6, maxBeats = 32) {
+  const ticks = [...steps.keys()].sort((a, b) => a - b), n = ticks.length;
+  const key = ticks.map(t => steps.get(t).map(([i, nt]) => i + '|' + nt).sort().join(','));
+  const size = ticks.map(t => new Set(steps.get(t).map(([i, nt]) => i + '|' + nt)).size);
+  const moved = new Map(), loops = new Map();
+  let i = 0;
+  while (i < n) {
+    let best = null;
+    for (let m = 1; m <= Math.min(maxBeats, Math.floor((n - i) / 2)); m++) {
+      const P = ticks[i + m] - ticks[i];
+      if (P < RING_MIN) continue;
+      let k = 1;
+      const same = c => { for (let r = 0; r < m; r++) if (key[i + c * m + r] !== key[i + r] || Math.abs(ticks[i + c * m + r] - ticks[i + r] - c * P) > tol) return false; return true; };
+      while (i + (k + 1) * m <= n && same(k)) k++;
+      if (k < 2 || i + k * m >= n) continue;               // a ring needs a beat after it
+      const gaps = [P - (ticks[i + m - 1] - ticks[i])];
+      for (let r = 1; r < m; r++) gaps.push(ticks[i + r] - ticks[i + r - 1]);
+      let r = 0;
+      for (let q = 1; q < m; q++) if (gaps[q] > gaps[r]) r = q;   // seam after the longest gap
+      const copies = r === 0 ? k : k - 1;
+      let notes = 0;
+      for (let q = 0; q < m; q++) notes += size[i + q];
+      const gain = (copies - 1) * notes;
+      if (copies >= 2 && gain >= minGain && (!best || gain > best[0])) best = [gain, m, k, P, r, copies];
+    }
+    if (!best) { i++; continue; }
+    const [, m, k, P, r, copies] = best;
+    const nw = [];
+    for (let q = 0; q < k * m; q++) nw.push(q < m ? ticks[i + q] : ticks[i + q % m] + Math.floor(q / m) * P);
+    if (nw.some((v, q) => q && v <= nw[q - 1]) || (i + k * m < n && nw.at(-1) >= ticks[i + k * m])) { i++; continue; }
+    for (let q = 0; q < k * m; q++) moved.set(ticks[i + q], nw[q]);
+    loops.set(nw[r], { beats: nw.slice(r, r + m), k: copies, P, next: r === 0 ? ticks[i + k * m] : nw[r + copies * m] });
+    i += k * m;
+  }
+  const out = new Map([...steps].map(([t, v]) => [moved.has(t) ? moved.get(t) : t, v]));
+  let count = 0;
+  for (const [a2, b2] of moved) if (a2 !== b2) count++;
+  return [out, loops, count];
+}
+
+// A repeated section built as a ring that plays loop.k times (same as ../midi2nb.py place_ring): path -> S (dust) ->
+// repeater -> J (dust) -> gate -> first half of the beats -> up the right column -> second half back along the top,
+// arms outward -> down the left column into J. The bypass leaves S, goes round outside and carries the song on;
+// two branches of it (one 4 ticks later) join into a wire back under the ring that locks the gate from below with a
+// 14-tick pulse, just as lap k+1 would start. Returns the new layout state, or null if it can't be built here.
+function placeRing(b, x, z, dx, prev, prefix, loop, steps, maxArm) {
+  const { beats, k, P, next: nxt } = loop, nbeat = beats.length;
+  if (nbeat < 2) return null;
+  const T1 = beats[0], ts = T1 - 3;                     // S; injection repeater, gate, beat feed: 1 tick each
+  if (ts - prev < 1) return null;
+  let nb = Math.ceil(nbeat / 2);
+  for (let q = nb + 1; q < nbeat; q++) if (beats[q] - beats[q - 1] > beats[nb] - beats[nb - 1]) nb = q;
+  const t = new Build();
+  const straight = (x0, zz, d, n, from = 1) => { const c = []; for (let i = from; i < from + n; i++) c.push([x0 + d * i, zz, [d, 0], [d, 0]]); return c; };
+  const m = Math.max(2, Math.ceil((ts - prev) / 4));
+  const pre = fill([...prefix, ...straight(x, z, dx, m)], ts - prev);
+  if (pre === null) return null;
+  placePath(t, pre);
+  const xs = x + dx * (m + 1), xj = xs + 2 * dx, rp = (f, dl = 1) => `repeater[delay=${dl},facing=${f},locked=false,powered=false]`;
+  t.put(xs, 0, z, FLOOR); t.put(xs, 1, z, wire([-dx, 0], [dx, 0], [0, 1]));              // S
+  t.put(xs + dx, 0, z, FLOOR); t.put(xs + dx, 1, z, rp(dirName([-dx, 0])));
+  t.put(xj, 0, z, FLOOR); t.put(xj, 1, z, wire([-dx, 0], [dx, 0], [0, 1]));              // J
+  t.put(xj + dx, 0, z, FLOOR); t.put(xj + dx, 1, z, rp(dirName([-dx, 0])));             // the gate
+  const beat = (bx, zz, tick) => {
+    const before = new Set(t.fire.keys());
+    const r = placeStep(t, bx, zz, steps.get(tick), maxArm, tick, 2 * tick);
+    for (const p of t.fire.keys()) if (!before.has(p)) t.repeat.set(p, [2 * P, k]);
+    return r;
+  };
+  let bx = xj + dx, reach = 0, cur = T1 - 1;
+  for (let q = 0; q < nb; q++) {
+    const d = beats[q] - cur, mm = q === 0 ? 1 : Math.max(2, Math.ceil(d / 4));
+    const seg = fill(straight(bx, z, dx, mm), d);
+    if (seg === null) return null;
+    placePath(t, seg);
+    bx += dx * (mm + 1);
+    reach = Math.max(reach, beat(bx, z, beats[q]));
+    cur = beats[q];
+  }
+  const zt = z + Math.max(reach + 2, 4), xc = bx + 4 * dx;
+  const up = [...straight(bx, z, dx, 3), [xc, z, [dx, 0], [0, 1]]];
+  for (let zz = z + 1; zz < zt; zz++) up.push([xc, zz, [0, 1], [0, 1]]);
+  up.push([xc, zt, [0, 1], [-dx, 0]], [xc - dx, zt, [-dx, 0], [-dx, 0]], [xc - 2 * dx, zt, [-dx, 0], [-dx, 0]]);
+  let seg = fill(up, beats[nb] - cur);
+  if (seg === null) return null;
+  placePath(t, seg);
+  let tx = xc - 3 * dx, top = beat(tx, zt, beats[nb]);
+  cur = beats[nb];
+  for (let q = nb + 1; q < nbeat; q++) {
+    const d = beats[q] - cur, mm = Math.max(2, Math.ceil(d / 4));
+    seg = fill(straight(tx, zt, -dx, mm), d);
+    if (seg === null) return null;
+    placePath(t, seg);
+    tx -= dx * (mm + 1);
+    top = Math.max(top, beat(tx, zt, beats[q]));
+    cur = beats[q];
+  }
+  if (dx * (tx - xj) < 3) return null;
+  const down = [];
+  for (let xx = tx - dx; xx !== xj; xx -= dx) down.push([xx, zt, [-dx, 0], [-dx, 0]]);
+  down.push([xj, zt, [-dx, 0], [0, -1]]);
+  for (let zz = zt - 1; zz > z; zz--) down.push([xj, zz, [0, -1], [0, -1]]);
+  const back = P - (cur - T1) - 2;                       // back into J: J -> beat 1 takes 2
+  seg = back === 0 && down.length + 1 <= 15 ? down.map(c => [...c, 0]) : back > 0 ? fill(down, back) : null;   // 0: plain dust from the last beat
+  if (seg === null) return null;
+  placePath(t, seg);
+  const xb = xc + 4 * dx, zb = zt + top + 2, A = (T1 - 2) + k * P;   // A: the pulse reaches J for lap k+1
+  const under = [];
+  for (let xx = xb; xx !== xj + dx; xx -= dx) under.push([xx, z - 2, [-dx, 0], [-dx, 0]]);
+  under.push([xj + dx, z - 2, [-dx, 0], [0, 1]], [xj + dx, z - 1, [0, 1], [0, 1]]);   // ... and L, locking the gate
+  // paths that start next to a dust junction begin with a repeater: dust after dust starts 1 weaker
+  let umin = null;
+  for (let u = 1; u <= 4 * under.length && umin === null; u++) if (fill(under, u, [0])) umin = u;
+  if (umin === null) return null;
+  const tc = Math.min(A - 3 - umin, nxt - 7), U = A - 3 - tc;   // lock window [tc+1+U, tc+15+U) = [A-2, A+12)
+  const useg = fill(under, U, [0]);
+  if (useg === null || tc - ts < 1) return null;
+  const by = [];
+  for (let zz = z + 1; zz < zb; zz++) by.push([xs, zz, [0, 1], [0, 1]]);
+  by.push([xs, zb, [0, 1], [dx, 0]]);
+  for (let xx = xs + dx; xx !== xb; xx += dx) by.push([xx, zb, [dx, 0], [dx, 0]]);
+  by.push([xb, zb, [dx, 0], [0, -1]]);
+  for (let zz = zb - 1; zz > z; zz--) by.push([xb, zz, [0, -1], [0, -1]]);
+  seg = fill(by, tc - ts, [0]);
+  if (seg === null) return null;
+  placePath(t, seg);
+  placePath(t, useg);
+  t.put(xb, 0, z, FLOOR); t.put(xb, 1, z, wire([0, 1], [dx, 0]));                       // corner
+  t.put(xb + dx, 0, z, FLOOR); t.put(xb + dx, 1, z, wire([-dx, 0], [dx, 0], [0, -1]));    // branch 1
+  t.put(xb + 2 * dx, 0, z, FLOOR); t.put(xb + 2 * dx, 1, z, rp(dirName([-dx, 0]), 4));
+  t.put(xb + 3 * dx, 0, z, FLOOR); t.put(xb + 3 * dx, 1, z, wire([-dx, 0], [dx, 0], [0, -1]));   // branch 2
+  t.put(xb + 4 * dx, 0, z, FLOOR); t.put(xb + 4 * dx, 1, z, rp(dirName([-dx, 0])));     // the song carries on
+  for (const [xx, zz, st] of [[xb + dx, z - 1, rp('south')], [xb + 3 * dx, z - 1, rp('south')], [xb + 3 * dx, z - 2, wire([0, 1], [-dx, 0])],
+    [xb + 2 * dx, z - 2, wire([dx, 0], [-dx, 0])], [xb + dx, z - 2, wire([0, 1], [dx, 0], [-dx, 0])]]) { t.put(xx, 0, zz, FLOOR); t.put(xx, 1, zz, st); }
+  if (!(A - P + 11 <= tc + 1 + U && A >= tc + 3 + U && A + 10 <= tc + 13 + U)) throw new Error('layout bug: ring lock timing');
+  const mm = Math.max(2, Math.ceil((nxt - tc - 5) / 4));
+  if (fill(straight(xb, z, dx, mm, 5), nxt - tc - 5) === null) return null;   // the song could not carry on
+  for (const [kk, st] of t.blocks) if (b.blocks.has(kk) && b.blocks.get(kk) !== st) return null;
+  for (const [kk, st] of t.blocks) { const [px, py, pz] = kk.split(',').map(Number); b.put(px, py, pz, st); }
+  for (const [kk, v] of t.fire) b.fire.set(kk, v);
+  for (const [kk, v] of t.stepOf) b.stepOf.set(kk, v);
+  for (const [kk, v] of t.repeat) b.repeat.set(kk, v);
+  return { x: xb + 4 * dx, prev: tc + 5, prefix: [], reach: zb - z };
+}
+
 // One snake. steps: Map(redstone tick -> [[inst, note], ...]). The start block is powered at redstone tick `start`.
-function layout(steps, row = 32, maxArm = 7, start = null, button = true) {
+// loops: Map(first tick -> loop) from findRepeats, built as rings.
+function layout(steps, row = 32, maxArm = 7, start = null, button = true, loops = new Map()) {
   if (!steps.size) throw new Error('no notes found in the MIDI file.');
   const b = new Build();
   let reach = 0;                                     // how far the current row's arms reach toward +z
   b.put(0, 0, 0, FLOOR); b.put(0, 1, 0, START);
   if (button) b.put(0, 2, 0, 'stone_button[face=floor,facing=east,powered=false]');
-  let x = 0, z = 0, dx = 1, rowX0 = 0, cum = 0;
+  let x = 0, z = 0, dx = 1, rowX0 = 0, cum = 0, prefix = [];
+  const skip = new Set();                            // ticks a ring plays
   const ticks = [...steps.keys()].sort((a, c) => a - c);
   let prev = start === null ? ticks[0] - 1 : start;
   for (const tick of ticks) {
+    if (skip.has(tick)) continue;
+    if (loops.has(tick) && Math.abs(x - rowX0) < row) {
+      const lp = loops.get(tick), got = placeRing(b, x, z, dx, prev, prefix, lp, steps, maxArm);
+      if (got) {
+        for (const t of lp.beats) for (let j = 0; j < lp.k; j++) skip.add(t + j * lp.P);
+        ({ x, prev, prefix } = got);
+        cum = prev;
+        reach = Math.max(reach, got.reach);
+        b.rings.push([lp.k, lp.beats.reduce((n, t) => n + new Set(steps.get(t).map(([i, nt]) => i + '|' + nt)).size, 0)]);
+        continue;
+      }
+    }
     const d = tick - prev;
     prev = tick;
     let path = null;
     if (Math.abs(x - rowX0) >= row) {                // time to turn
-      path = fill(turnCells(x, z, dx, 3, reach + 4)[0], d);   // 3 empty blocks past the row's widest arm
+      path = fill([...prefix, ...turnCells(x, z, dx, 3, reach + 4)[0]], d);   // 3 empty blocks past the row's widest arm
       if (path) { z += reach + 4; reach = 0; dx = -dx; rowX0 = x; }
       else if (Math.abs(x - rowX0) > 4 * row) throw new Error(`no pause of 0.2 s or more to turn the snake about ${(tick / 10).toFixed(1)} s in. Try a longer row.`);
     }
     if (!path) {
-      const m = Math.max(2, Math.ceil(d / 4)), cells = [];
+      const m = Math.max(2, Math.ceil(d / 4)), cells = [...prefix];
       for (let i = 1; i <= m; i++) cells.push([x + dx * i, z, [dx, 0], [dx, 0]]);
       path = fill(cells, d);
       x += dx * (m + 1);
     }
+    prefix = [];
     placePath(b, path);
     for (const c of path) cum += c[4];
     reach = Math.max(reach, placeStep(b, x, z, steps.get(tick), maxArm, tick, 2 * cum));
@@ -456,13 +623,17 @@ const notesOf = m => [...m.values()].map(([i, n]) => [i, n]);
 
 // steps keyed by ticks of 1/hz s -> a Build whose note blocks all play at the right time
 // loop: add a lever that makes the song start again after its last note
-function buildSong(steps, hz = 20, row = 32, maxArm = 7, loop = false) {
+// compact: build sections played back to back as rings (one snake only, so 10 Hz or no odd-tick notes)
+function buildSong(steps, hz = 20, row = 32, maxArm = 7, loop = false, compact = false) {
   if (!steps.size) throw new Error('no notes found in the MIDI file.');
   const t0 = Math.min(...steps.keys()), scale = 20 / hz;
   const rel = new Map([...steps].map(([t, v]) => [(t - t0) * scale, notesOf(v)]));
   const odd = [...rel].filter(([g]) => g % 2), even = [...rel].filter(([g]) => !(g % 2));
   if (!odd.length) {
-    const b = layout(new Map([...rel].map(([g, v]) => [Math.floor(g / 2) + 1, v])), row, maxArm, 0);
+    let lsteps = new Map([...rel].map(([g, v]) => [Math.floor(g / 2) + 1, v])), loops = new Map(), nudged = 0;
+    if (compact) [lsteps, loops, nudged] = findRepeats(lsteps, hz === 10 ? 1 : 0);   // a copy may be 1 song tick off (10 Hz)
+    const b = layout(lsteps, row, maxArm, 0, true, loops);
+    b.nudged = nudged;
     for (const [p, k] of b.stepOf) b.noteGt.set(p, (k - 1) * 2);
     if (loop) addLoop(b, maxArm);
     return b;
@@ -592,7 +763,8 @@ function addLoop(b, maxArm) {
   }
   pos.push([0, -2]);                                 // the lever's gate
   const cells = pos.slice(1, -1).map(([cx, cz], i) => [cx, cz, [cx - pos[i][0], cz - pos[i][1]], [pos[i + 2][0] - cx, pos[i + 2][1] - cz]]);
-  const fires = [...b.fire.values()], first = Math.min(...fires), last = Math.max(...fires);
+  const fires = [...b.fire.values()], first = Math.min(...fires);
+  const last = Math.max(...[...b.fire].map(([p, f]) => f + (b.repeat.has(p) ? b.repeat.get(p)[0] * (b.repeat.get(p)[1] - 1) : 0)));
   // the start block is powered again tEnd + 2*d + 4 game ticks after the first time (gate and feed: 2 each)
   let d = Math.max(1, Math.ceil((last + LOOP_GAP - first - tEnd - 4) / 2)), path;
   while ((path = fill(cells, d)) === null) if (++d > 4 * cells.length) throw new Error('could not time the loop wire.');

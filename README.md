@@ -12,7 +12,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 
 **Pick a layout**
 - **Minecart track** (default): sit in the cart, press the button, and ride beside the notes as they play, out and back. Fast parts are spread over more lanes, stacked upward in levels of 2 like shelves (4 blocks apart), so every note stays close to the rail.
-- **Snake**: a compact build you stand next to and start with a button. At 20 Hz its two parts (even and odd game ticks) run side by side, turning together. Rows are packed with 3 empty blocks between them; one beat holds 2 notes per arm block (14 by default). Add a loop lever and the song repeats until you turn it off.
+- **Snake**: a compact build you stand next to and start with a button. At 20 Hz its two parts (even and odd game ticks) run side by side, turning together. Rows are packed with 3 empty blocks between them; one beat holds 2 notes per arm block (14 by default). Add a loop lever and the song repeats until you turn it off. Tick Reuse repeats and a section played two or more times in a row is built once, as a ring that plays it again (one snake only: 10 Hz, or songs with no odd-tick notes).
 
 **Shape the song**
 - Pick a note block instrument for each MIDI part, or untick parts and instruments to leave them out.
@@ -51,6 +51,7 @@ The same generator as a command line tool, with the same output as the website f
     python midi2nb.py song.mid --layout snake --keep 4-30 --cut 12-14 --mcfunction
     python midi2nb.py song.mid --floor-block cobblestone --beat-block quartz_block --arm-block blue_concrete
     python midi2nb.py song.mid --layout snake --loop --floor-block glass --instrument-block bass=spruce_planks
+    python midi2nb.py song.mid --layout snake --hz 10 --compact
 
 - Audio and video need [ffmpeg](https://ffmpeg.org) on the PATH. The model downloads once into `~/.cache/midiblock`.
 - `python midi2nb.py --help` lists every option.
