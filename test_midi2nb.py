@@ -130,6 +130,9 @@ if __name__ == "__main__":
     assert m.place_pitch("harp", 40) == ("bass", 10, "swapped instrument")      # below guitar too, so bass
     assert m.place_pitch("harp", 24) == ("harp", 6, "octave-shifted")          # nothing covers C1
     assert m.place_pitch("harp", 40, swap=False) == ("harp", 10, "octave-shifted")
+    held = [(0.2, 0.46, 37, .6), (0.46, 0.62, 37, .5), (0.62, 0.75, 37, .7), (1.0, 1.2, 37, .5), (1.2, 1.4, 37, .9), (0.3, 0.5, 60, .4)]
+    assert m.join_held(held, m.JOIN["40"]) == [(0.2, 0.75, 37, .6), (0.3, 0.5, 60, .4), (1.0, 1.2, 37, .5), (1.2, 1.4, 37, .9)]
+    assert m.join_held(held, m.JOIN["quieter"])[0] == (0.2, 0.62, 37, .6) and m.join_held(held, None) == held
     snapped = m.snap_chords([(1.00, 2, 60, .5), (1.04, 2, 64, .5), (1.07, 2, 67, .5), (1.50, 2, 72, .5)], 0.06)
     assert [n[0] for n in snapped] == [1.00, 1.00, 1.07, 1.50], snapped     # 1.07 is 70 ms after the group's start
     s = {0: {("harp", 1): 90, ("harp", 2): 40, ("bass", 3): 45.0}}

@@ -354,6 +354,26 @@ def frames_to_notes(frames, onsets, onset_thresh, frame_thresh, min_len, energy_
     return [(float(t(a)), float(t(b)), int(p), float(amp)) for a, b, p, amp in notes]
 
 
+JOIN = {"off": None, "quieter": 1.0, "20": 1.2, "40": 1.4, "any": math.inf}   # --join-held: how much louder a piece may be
+
+
+def join_held(notes, rise):
+    """The detector splits a held note where its sound wobbles, so the same pitch 'starts again' the moment it
+    ended: a stutter. Join those pieces back, unless a piece is more than `rise` times as loud as the note it
+    continues (then it is a real new strike). rise None: off."""
+    if rise is None:
+        return notes
+    out, last = [], {}
+    for start, end, pitch, amp in sorted(notes, key=lambda n: n[0]):
+        k = last.get(pitch)
+        if k is not None and start - out[k][1] < 0.025 and amp <= out[k][3] * rise:
+            out[k] = (out[k][0], max(out[k][1], end), pitch, out[k][3])
+            continue
+        last[pitch] = len(out)
+        out.append((start, end, pitch, amp))
+    return out
+
+
 def snap_chords(notes, window):
     """Notes starting less than window seconds after a group's first note start with it, so chords
     the detector saw a few milliseconds apart play on one beat instead of as a stutter."""
@@ -367,14 +387,14 @@ def snap_chords(notes, window):
     return out
 
 
-def detect_audio(path, strictness="standard", quiet=0, max_at_once=9, chord_ms=60):
+def detect_audio(path, strictness="standard", quiet=0, max_at_once=9, chord_ms=60, join="40"):
     """Returns (mido messages for one piano part on channel 1, notes found, notes kept)."""
     import mido
     audio = load_audio(path)
     if len(audio) > SR * 600:
         sys.exit("that audio is over 10 minutes long; trim it first (detection would take very long)")
     print(f"detecting notes in {len(audio) / SR:.1f} s of audio...")
-    notes = snap_chords(frames_to_notes(*run_model(audio), *STRICTNESS[strictness]), chord_ms / 1000)
+    notes = snap_chords(join_held(frames_to_notes(*run_model(audio), *STRICTNESS[strictness]), JOIN[join]), chord_ms / 1000)
     found = len(notes)
     notes = [n for n in notes if n[3] * 127 >= quiet]
     if max_at_once < 9:                                           # keep the loudest notes starting in the same 0.05 s
@@ -1115,6 +1135,9 @@ def main(argv=None):
     p.add_argument("--quiet", type=int, default=0, help="audio: leave out notes quieter than this (0-127)")
     p.add_argument("--max-at-once", type=int, default=9, help="audio: keep only the loudest N notes that start together (9 = any)")
     p.add_argument("--chord-window", type=int, default=60, help="audio: notes starting within this many ms play as one chord (0 = off)")
+    p.add_argument("--join-held", choices=list(JOIN), default="40",
+                   help="audio: join a held note the detector split into quick repeats, unless a piece is louder "
+                        "(quieter: only if not louder; 20/40: up to that %% louder; any; off)")
     p.add_argument("--save-midi", action="store_true", help="audio: also save the detected notes as a .mid")
     p.add_argument("--keep", type=span, help="keep only this range, in seconds, e.g. 4-30")
     p.add_argument("--cut", type=span, action="append", default=[], help="remove this section, e.g. 12.5-14 (repeatable)")
@@ -1136,7 +1159,7 @@ def main(argv=None):
             sys.exit("--max-at-once must be 1 to 9 and --quiet 0 to 127")
         if not 0 <= a.chord_window <= 200:
             sys.exit("--chord-window must be 0 to 200 ms")
-        source, found, kept = detect_audio(a.midi, a.strictness, a.quiet, a.max_at_once, a.chord_window)
+        source, found, kept = detect_audio(a.midi, a.strictness, a.quiet, a.max_at_once, a.chord_window, a.join_held)
         if not kept:
             sys.exit("no notes were detected" + (" after the --quiet and --max-at-once filters" if found else ""))
         print(f"detected {found} notes ({a.strictness})" + (f", {kept} kept after the filters" if kept != found else ""))

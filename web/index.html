@@ -152,6 +152,8 @@
   <details class="group" id="g-detect" hidden><summary>Detection</summary><div class="body">
     <label>Strictness <input id="strict" type="range" min="0" max="4" value="2"><output for="strict"></output></label>
     <small>Higher finds fewer, surer notes. Lower catches quiet notes but re-strikes held ones.</small>
+    <label>Join held notes <input id="join" type="range" min="0" max="4" value="3"><output for="join"></output></label>
+    <small>The detector can split one held note into quick repeats, which sounds like a stutter. This joins them back, unless a repeat is louder than this (then it's a real new strike).</small>
     <label>Chord snap <input id="chord" type="range" min="0" max="120" step="10" value="60"><output for="chord"></output></label>
     <small>Notes starting within this many ms play together as one chord instead of a stutter. 0 turns it off.</small>
     <label>Drop quiet notes <input id="quiet" type="range" min="0" max="80" step="5" value="0"><output for="quiet"></output></label>
@@ -257,11 +259,27 @@ let detected = null;
 // onset threshold, frame threshold, shortest note in frames (~11.6 ms each); index 2 is Basic Pitch's own default
 const STRICT = [[0.25, 0.25, 5], [0.4, 0.3, 8], [0.5, 0.3, 11], [0.6, 0.35, 11], [0.7, 0.4, 11]];
 const STRICT_NAMES = ['loose', 'medium-loose', 'standard', 'medium-strict', 'strict'];
-const DETECT_SWAP = { ...M.DATA.swap, harp: ['bell'] };   // detected piano: low notes fold up by octaves into piano range, high go to bell
+const DETECT_SWAP = { ...M.DATA.swap, harp: ['bell'] };
+// join held notes (same as ../midi2nb.py join_held): how much louder a piece may be and still join the note before it
+const JOIN = [null, 1, 1.2, 1.4, Infinity], JOIN_NAMES = ['off', 'only if quieter', 'up to 20% louder', 'up to 40% louder', 'always'];
+function joinHeld(notes, rise) {
+  if (rise === null) return notes;
+  const out = [], last = new Map();
+  for (const n of [...notes].sort((p, q) => p.startTimeSeconds - q.startTimeSeconds)) {
+    const p = last.get(n.pitchMidi);
+    if (p && n.startTimeSeconds - (p.startTimeSeconds + p.durationSeconds) < 0.025 && n.amplitude <= p.amplitude * rise) {
+      p.durationSeconds = Math.max(p.durationSeconds, n.startTimeSeconds + n.durationSeconds - p.startTimeSeconds);
+      continue;
+    }
+    const c = { ...n };
+    last.set(n.pitchMidi, c); out.push(c);
+  }
+  return out;
+}   // detected piano: low notes fold up by octaves into piano range, high go to bell
 
 function applyDetection(first = false) {
   const { mod } = basicPitch, [on, fr, len] = STRICT[+$('strict').value];
-  let notes = mod.noteFramesToTime(mod.addPitchBendsToNoteEvents(detected.contours, mod.outputToNotesPoly(detected.frames, detected.onsets, on, fr, len)));
+  let notes = joinHeld(mod.noteFramesToTime(mod.addPitchBendsToNoteEvents(detected.contours, mod.outputToNotesPoly(detected.frames, detected.onsets, on, fr, len))), JOIN[+$('join').value]);
   const win = +$('chord').value / 1000;               // chord snap: later notes of a group start with its first one
   let groupStart = null;
   notes = [...notes].sort((p, q) => p.startTimeSeconds - q.startTimeSeconds).map(n => {
@@ -291,9 +309,9 @@ function applyDetection(first = false) {
   const kept = found - notes.length;
   if (result) status(`${fileName}: ${found} notes detected${kept ? `, ${notes.length} kept after the quiet and max-at-once filters` : ''}.`);
 }
-for (const id of ['strict', 'chord', 'quiet', 'maxat']) {
+for (const id of ['strict', 'join', 'chord', 'quiet', 'maxat']) {
   const out = document.querySelector(`output[for=${id}]`);
-  const show = () => { const v = +$(id).value; out.textContent = id === 'strict' ? STRICT_NAMES[v] : id === 'maxat' && v === 9 ? 'any' : id === 'chord' ? (v ? v + ' ms' : 'off') : v; };
+  const show = () => { const v = +$(id).value; out.textContent = id === 'strict' ? STRICT_NAMES[v] : id === 'join' ? JOIN_NAMES[v] : id === 'maxat' && v === 9 ? 'any' : id === 'chord' ? (v ? v + ' ms' : 'off') : v; };
   show();
   $(id).oninput = () => { show(); clearTimeout(applyDetection.t); applyDetection.t = setTimeout(() => detected && applyDetection(), 200); };
 }

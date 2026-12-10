@@ -19,7 +19,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 - Transpose, 20 Hz or 10 Hz timing, sustain for held notes.
 - Notes outside an instrument's two octaves move to a related instrument, or by octaves.
 - Cut it: keep one range and remove sections, on a timeline under the map.
-- For detected audio: strictness, chord snapping, a quiet-note cutoff and a max-notes-at-once limit.
+- For detected audio: strictness, joining held notes the detector split into quick repeats, chord snapping, a quiet-note cutoff and a max-notes-at-once limit.
 
 **Pick the blocks**
 - Swap the floor, beat and arm blocks (smooth stone, white and light gray concrete by default) for cheaper or nicer ones: cobblestone, stone bricks, deepslate, quartz, any concrete color and more. The floor can also be glass or stained glass.
