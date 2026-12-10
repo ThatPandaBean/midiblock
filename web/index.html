@@ -127,6 +127,8 @@
   <details class="group" open><summary>Build</summary><div class="body">
     <label>Layout <select id="layout"><option value="track">Minecart track</option><option value="snake">Snake (button only)</option></select></label>
     <small id="layouthelp"></small>
+    <label id="looplabel" hidden>Loop lever <input id="loop" type="checkbox"></label>
+    <small id="loophelp" hidden>Adds a lever beside the button. Turn it on and the song starts again after it ends; off, it plays once.</small>
     <label id="rowlabel" hidden>Row length <input id="row" type="range" min="16" max="96" step="4" value="32"><output for="row"></output></label>
     <label>Arm length <input id="arm" type="range" min="1" max="13" value="4"><output for="arm"></output></label>
     <small id="armhelp"></small>
@@ -162,7 +164,7 @@
     <label>Floor <select id="blkfloor"></select></label>
     <label>Beat blocks <select id="blkbeat"></select></label>
     <label>Arm blocks <select id="blkarm"></select></label>
-    <small>Floor goes under all the redstone, so it's most of the build: cobblestone is the cheapest in survival. Beat blocks also make the start blocks. Instrument blocks under the note blocks can't change, since they set the sound.</small>
+    <small>Floor goes under all the redstone, so it's most of the build: cobblestone is the cheapest in survival, and glass makes the build see-through from below. Beat blocks also make the start blocks. Every block offered under an instrument gives the same sound; pickers appear for the instruments your song uses.</small>
     <small>Block textures load from the <a href="https://minecraft.wiki" target="_blank" rel="noopener">Minecraft Wiki</a>.</small>
   </div></details>
 
@@ -375,8 +377,8 @@ $('example').onclick = () => {
 };
 
 // ---------- settings ----------
-for (const id of ['hz', 'swap']) $(id).onchange = () => rebuild();
-// building block pickers: same safe list as the Python version
+for (const id of ['hz', 'swap', 'loop']) $(id).onchange = () => rebuild();
+// building block pickers: same lists as the Python version (nbdata.json)
 // average colors of each block's top texture in Minecraft 26.3 (measured from the game's own textures)
 const BLOCK_COLORS = {
   smooth_stone: '#9f9f9f', stone: '#7e7e7e', cobblestone: '#807f80', stone_bricks: '#7a7a7a', polished_andesite: '#848786',
@@ -387,6 +389,29 @@ const BLOCK_COLORS = {
   lime_concrete: '#5ea918', green_concrete: '#495b24', cyan_concrete: '#157788', light_blue_concrete: '#2489c7',
   blue_concrete: '#2d2f8f', purple_concrete: '#64209c', magenta_concrete: '#a9309f', pink_concrete: '#d6658f',
   white_terracotta: '#d2b2a1', terracotta: '#985e44',
+  glass: '#b0d6db', tinted_glass: '#2c272e', white_stained_glass: '#ffffff', light_gray_stained_glass: '#999999',
+  gray_stained_glass: '#4c4c4c', black_stained_glass: '#191919', brown_stained_glass: '#664c33',
+  red_stained_glass: '#993333', orange_stained_glass: '#d87f33', yellow_stained_glass: '#e5e533',
+  lime_stained_glass: '#7fcc19', green_stained_glass: '#667f33', cyan_stained_glass: '#4c7f99',
+  light_blue_stained_glass: '#6699d8', blue_stained_glass: '#334cb2', purple_stained_glass: '#7f3fb2',
+  magenta_stained_glass: '#b24cd8', pink_stained_glass: '#f27fa5', dirt: '#866043', coarse_dirt: '#77563b',
+  rooted_dirt: '#90684d', podzol: '#5c3f18', mud: '#3c393d', moss_block: '#596e2d', oak_planks: '#a2834f',
+  spruce_planks: '#735531', birch_planks: '#c0af79', jungle_planks: '#a07351', acacia_planks: '#a85a32',
+  dark_oak_planks: '#432b14', mangrove_planks: '#763631', cherry_planks: '#e3b3ad', pale_oak_planks: '#e4dad8',
+  bamboo_planks: '#c1ad50', crimson_planks: '#653147', warped_planks: '#2b6963', sand: '#dbcfa3', red_sand: '#bf6721',
+  gravel: '#847f7f', white_concrete_powder: '#e2e3e4', light_gray_concrete_powder: '#9b9b94',
+  gray_concrete_powder: '#4d5155', black_concrete_powder: '#191b20', brown_concrete_powder: '#7e5536',
+  red_concrete_powder: '#a83633', orange_concrete_powder: '#e38420', yellow_concrete_powder: '#e9c737',
+  lime_concrete_powder: '#7dbd2a', green_concrete_powder: '#61772d', cyan_concrete_powder: '#25949d',
+  light_blue_concrete_powder: '#4ab5d5', blue_concrete_powder: '#4649a7', purple_concrete_powder: '#8438b2',
+  magenta_concrete_powder: '#c154b9', pink_concrete_powder: '#e599b5', white_wool: '#eaeced', light_gray_wool: '#8e8e87',
+  gray_wool: '#3f4448', black_wool: '#15151a', brown_wool: '#724829', red_wool: '#a12723', orange_wool: '#f17614',
+  yellow_wool: '#f9c628', lime_wool: '#70b91a', green_wool: '#556e1c', cyan_wool: '#158a91', light_blue_wool: '#3aafd9',
+  blue_wool: '#35399d', purple_wool: '#7a2aad', magenta_wool: '#be45b4', pink_wool: '#ee8dac',
+  waxed_copper_block: '#c06c50', waxed_cut_copper: '#bf6b51', waxed_chiseled_copper: '#b8654a',
+  waxed_exposed_copper: '#a17e68', waxed_exposed_cut_copper: '#9b7a65', waxed_exposed_chiseled_copper: '#9b7765',
+  waxed_weathered_copper: '#6c996e', waxed_weathered_cut_copper: '#6d916c', waxed_weathered_chiseled_copper: '#69976f',
+  waxed_oxidized_copper: '#52a385', waxed_oxidized_cut_copper: '#509a7e', waxed_oxidized_chiseled_copper: '#54a284',
 };
 // each block's top texture on the Minecraft Wiki (checked pixel-identical to Minecraft 26.3); loaded from the wiki,
 // never copied into this site. If one fails to load, its measured color above shows instead.
@@ -423,15 +448,98 @@ const WIKI_TEX = {
   purple_concrete: 'Purple_Concrete_(texture)_JE1_BE1.png',
   magenta_concrete: 'Magenta_Concrete_(texture)_JE1_BE1.png',
   pink_concrete: 'Pink_Concrete_(texture)_JE1_BE1.png',
+  glass: 'Glass_(texture)_JE4_BE2.png',
+  tinted_glass: 'Tinted_Glass_(texture)_JE2_BE1.png',
+  white_stained_glass: 'White_Stained_Glass_(texture)_JE3_BE2.png',
+  light_gray_stained_glass: 'Light_Gray_Stained_Glass_(texture)_JE3_BE2.png',
+  gray_stained_glass: 'Gray_Stained_Glass_(texture)_JE3_BE2.png',
+  black_stained_glass: 'Black_Stained_Glass_(texture)_JE3_BE2.png',
+  brown_stained_glass: 'Brown_Stained_Glass_(texture)_JE3_BE2.png',
+  red_stained_glass: 'Red_Stained_Glass_(texture)_JE4_BE3.png',
+  orange_stained_glass: 'Orange_Stained_Glass_(texture)_JE3_BE2.png',
+  yellow_stained_glass: 'Yellow_Stained_Glass_(texture)_JE3_BE2.png',
+  lime_stained_glass: 'Lime_Stained_Glass_(texture)_JE3_BE2.png',
+  green_stained_glass: 'Green_Stained_Glass_(texture)_JE3_BE2.png',
+  cyan_stained_glass: 'Cyan_Stained_Glass_(texture)_JE3_BE2.png',
+  light_blue_stained_glass: 'Light_Blue_Stained_Glass_(texture)_JE3_BE2.png',
+  blue_stained_glass: 'Blue_Stained_Glass_(texture)_JE4_BE3.png',
+  purple_stained_glass: 'Purple_Stained_Glass_(texture)_JE3_BE2.png',
+  magenta_stained_glass: 'Magenta_Stained_Glass_(texture)_JE3_BE2.png',
+  pink_stained_glass: 'Pink_Stained_Glass_(texture)_JE3_BE2.png',
+  dirt: 'Dirt_(texture)_JE2_BE2.png',
+  coarse_dirt: 'Coarse_Dirt_(texture)_JE1_BE1.png',
+  rooted_dirt: 'Rooted_Dirt_(texture)_JE1_BE1.png',
+  podzol: 'Podzol_(top_texture)_JE2_BE2.png',
+  mud: 'Mud_(texture)_JE1_BE1.png',
+  moss_block: 'Moss_Block_(texture)_JE1.png',
+  oak_planks: 'Oak_Planks_(texture)_JE7_BE3.png',
+  spruce_planks: 'Spruce_Planks_(texture)_JE5.png',
+  birch_planks: 'Birch_Planks_(texture)_JE3_BE2.png',
+  jungle_planks: 'Jungle_Planks_(texture)_JE3_BE2.png',
+  acacia_planks: 'Acacia_Planks_(texture)_JE3_BE2.png',
+  dark_oak_planks: 'Dark_Oak_Planks_(texture)_JE3_BE2.png',
+  mangrove_planks: 'Mangrove_Planks_(texture)_JE1_BE1.png',
+  cherry_planks: 'Cherry_Planks_(texture)_JE1_BE1.png',
+  pale_oak_planks: 'Pale_Oak_Planks_(texture)_JE1_BE1.png',
+  bamboo_planks: 'Bamboo_Planks_(texture)_JE2.png',
+  crimson_planks: 'Crimson_Planks_(texture)_JE1_BE1.png',
+  warped_planks: 'Warped_Planks_(texture)_JE1_BE1.png',
+  sand: 'Sand_(texture)_JE5_BE3.png',
+  red_sand: 'Red_Sand_(texture)_JE3_BE2.png',
+  gravel: 'Gravel_(texture)_JE5_BE4.png',
+  white_concrete_powder: 'White_Concrete_Powder_(texture)_JE1_BE1.png',
+  light_gray_concrete_powder: 'Light_Gray_Concrete_Powder_(texture)_JE1_BE1.png',
+  gray_concrete_powder: 'Gray_Concrete_Powder_(texture)_JE1_BE1.png',
+  black_concrete_powder: 'Black_Concrete_Powder_(texture)_JE1_BE1.png',
+  brown_concrete_powder: 'Brown_Concrete_Powder_(texture)_JE1_BE1.png',
+  red_concrete_powder: 'Red_Concrete_Powder_(texture)_JE1_BE1.png',
+  orange_concrete_powder: 'Orange_Concrete_Powder_(texture)_JE1_BE1.png',
+  yellow_concrete_powder: 'Yellow_Concrete_Powder_(texture)_JE1_BE1.png',
+  lime_concrete_powder: 'Lime_Concrete_Powder_(texture)_JE1_BE1.png',
+  green_concrete_powder: 'Green_Concrete_Powder_(texture)_JE1_BE1.png',
+  cyan_concrete_powder: 'Cyan_Concrete_Powder_(texture)_JE1_BE1.png',
+  light_blue_concrete_powder: 'Light_Blue_Concrete_Powder_(texture)_JE1_BE1.png',
+  blue_concrete_powder: 'Blue_Concrete_Powder_(texture)_JE1_BE1.png',
+  purple_concrete_powder: 'Purple_Concrete_Powder_(texture)_JE1_BE1.png',
+  magenta_concrete_powder: 'Magenta_Concrete_Powder_(texture)_JE1_BE1.png',
+  pink_concrete_powder: 'Pink_Concrete_Powder_(texture)_JE1_BE1.png',
+  white_wool: 'White_Wool_(texture)_JE2_BE2.png',
+  light_gray_wool: 'Light_Gray_Wool_(texture)_JE3_BE3.png',
+  gray_wool: 'Gray_Wool_(texture)_JE3_BE3.png',
+  black_wool: 'Black_Wool_(texture)_JE3_BE3.png',
+  brown_wool: 'Brown_Wool_(texture)_JE3_BE3.png',
+  red_wool: 'Red_Wool_(texture)_JE3_BE3.png',
+  orange_wool: 'Orange_Wool_(texture)_JE3_BE3.png',
+  yellow_wool: 'Yellow_Wool_(texture)_JE3_BE3.png',
+  lime_wool: 'Lime_Wool_(texture)_JE3_BE3.png',
+  green_wool: 'Green_Wool_(texture)_JE3_BE3.png',
+  cyan_wool: 'Cyan_Wool_(texture)_JE3_BE3.png',
+  light_blue_wool: 'Light_Blue_Wool_(texture)_JE3_BE3.png',
+  blue_wool: 'Blue_Wool_(texture)_JE3_BE3.png',
+  purple_wool: 'Purple_Wool_(texture)_JE3_BE3.png',
+  magenta_wool: 'Magenta_Wool_(texture)_JE3_BE3.png',
+  pink_wool: 'Pink_Wool_(texture)_JE3_BE3.png',
+  waxed_copper_block: 'Block_of_Copper_(texture)_JE1_BE1.png',
+  waxed_cut_copper: 'Cut_Copper_(texture)_JE2_BE1.png',
+  waxed_chiseled_copper: 'Chiseled_Copper_(texture)_JE1_BE1.png',
+  waxed_exposed_copper: 'Exposed_Copper_(texture)_JE1_BE1.png',
+  waxed_exposed_cut_copper: 'Exposed_Cut_Copper_(texture)_JE1_BE1.png',
+  waxed_exposed_chiseled_copper: 'Exposed_Chiseled_Copper_(texture).png',
+  waxed_weathered_copper: 'Weathered_Copper_(texture)_JE1_BE1.png',
+  waxed_weathered_cut_copper: 'Weathered_Cut_Copper_(texture)_JE1_BE1.png',
+  waxed_weathered_chiseled_copper: 'Weathered_Chiseled_Copper_(texture).png',
+  waxed_oxidized_copper: 'Oxidized_Copper_(texture)_JE1_BE1.png',
+  waxed_oxidized_cut_copper: 'Oxidized_Cut_Copper_(texture)_JE1_BE1.png',
+  waxed_oxidized_chiseled_copper: 'Oxidized_Chiseled_Copper_(texture)_JE1_BE1.png',
 };
 // single quotes: this value also goes inside a style="..." attribute
 const texCss = name => `url('https://minecraft.wiki/images/${encodeURIComponent(WIKI_TEX[name]).replace(/\(/g, '%28').replace(/\)/g, '%29')}')`;
 try { localStorage.removeItem('midiblock-textures'); } catch { /* textures from an older version of this page */ }
 const nice = name => name.replace(/_/g, ' ');
+const instLabel = i => (i === 'harp' ? 'piano (harp)' : i.replace(/_/g, ' '));
 let openPicker = null;
-for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concrete'], ['blkarm', 'light_gray_concrete']]) {
-  const sel = $(id);
-  for (const name of M.DATA.build_blocks) sel.add(new Option(nice(name), name, false, name === def));
+function makePicker(sel, names, def) {
+  for (const name of names) sel.add(new Option(nice(name), name, false, name === def));
   sel.hidden = true;
   const wrap = document.createElement('div'), trigger = document.createElement('button'), grid = document.createElement('div');
   wrap.className = 'bp';
@@ -442,7 +550,7 @@ for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concre
     trigger.innerHTML = `<span class="sw" style="--c:${BLOCK_COLORS[sel.value]};--t:${texCss(sel.value)}"></span>${nice(sel.value)}`;
     for (const b of grid.children) b.setAttribute('aria-checked', String(b.dataset.v === sel.value));
   };
-  for (const name of M.DATA.build_blocks) {
+  for (const name of names) {
     const b = document.createElement('button');
     b.type = 'button'; b.dataset.v = name; b.title = nice(name);
     b.setAttribute('role', 'radio'); b.setAttribute('aria-label', nice(name));
@@ -463,6 +571,20 @@ for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concre
   sel.after(wrap);
   show();
 }
+makePicker($('blkfloor'), [...M.DATA.build_blocks, ...M.DATA.glass_floor], 'smooth_stone');
+makePicker($('blkbeat'), M.DATA.build_blocks, 'white_concrete');
+makePicker($('blkarm'), M.DATA.build_blocks, 'light_gray_concrete');
+// instrument blocks: one picker per instrument that has a choice, shown when the song uses that instrument
+const instPickers = {};
+for (const [inst, names] of Object.entries(M.DATA.instrument_blocks).reverse()) {
+  const label = document.createElement('label'), sel = document.createElement('select');
+  label.hidden = true;
+  label.append(`Under ${instLabel(inst)} `, sel);
+  $('blkarm').closest('label').after(label);
+  makePicker(sel, names, names[0]);
+  instPickers[inst] = { label, sel };
+}
+const instBlocks = () => Object.fromEntries(Object.entries(instPickers).filter(([i, p]) => p.sel.value !== M.DATA.instrument_blocks[i][0]).map(([i, p]) => [i, p.sel.value]));
 document.addEventListener('click', e => { if (openPicker && !e.target.closest('.bp')) openPicker(); });
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && openPicker) openPicker(); });
@@ -475,7 +597,7 @@ paintAll();
 
 function showLayout() {
   const track = $('layout').value === 'track';
-  $('rowlabel').hidden = track;
+  $('rowlabel').hidden = $('looplabel').hidden = $('loophelp').hidden = track;
   $('layouthelp').textContent = track
     ? 'Ride a minecart beside the music: lanes run straight along the rail, out and back. Bigger build, everything stays close to you.'
     : 'Compact snake you stand next to; press the button. Sound comes from wherever the snake is playing.';
@@ -498,7 +620,6 @@ for (const id of ['row', 'arm', 'transpose', 'sustain']) {
 }
 
 const muted = new Set(), offInst = new Set();          // unticked MIDI channels and note block instruments
-const instLabel = i => (i === 'harp' ? 'piano (harp)' : i.replace(/_/g, ' '));
 
 function newSong() {
   for (const k in rules) delete rules[k];
@@ -536,7 +657,7 @@ function rebuild() {
   stop();
   try {
     const hz = +$('hz').value, arm = +$('arm').value;
-    M.setBlocks($('blkfloor').value, $('blkbeat').value, $('blkarm').value);
+    M.setBlocks($('blkfloor').value, $('blkbeat').value, $('blkarm').value, instBlocks());
     const eff = { ...rules };
     for (const ch of muted) eff['ch' + (ch + 1)] = 'off';
     const swap = $('swap').checked && (msgs.detected ? DETECT_SWAP : true);
@@ -550,11 +671,12 @@ function rebuild() {
     }
     $('legend').innerHTML = M.INSTR_ORDER.filter(i => used.has(i)).map(i =>
       `<label><input type="checkbox" data-inst="${i}"${offInst.has(i) ? '' : ' checked'}><span style="--c:${COLORS[i]}">${instLabel(i)}</span></label>`).join('');
+    for (const [inst, { label }] of Object.entries(instPickers)) label.hidden = !used.has(inst);
     if (!steps.size && (muted.size || offInst.size)) throw new Error('nothing left to build: every part or instrument is unticked.');
     const isTrack = $('layout').value === 'track';
     let dropped = 0, build;
     if (isTrack) build = M.buildTrack(steps, hz, arm);          // big chords spill into more lanes, nothing is dropped
-    else { dropped = M.budget(steps, 4 * arm); build = M.buildSong(steps, hz, +$('row').value, arm); }
+    else { dropped = M.budget(steps, 4 * arm); build = M.buildSong(steps, hz, +$('row').value, arm, $('loop').checked); }
     const nbt = M.nbt(build);
     const byTime = new Map();                          // song game tick -> note blocks playing then
     for (const [k, gt] of build.noteGt) {
@@ -569,6 +691,10 @@ function rebuild() {
       `Busiest beat: ${steps.get(busiest).size} notes at ${(busiest / hz).toFixed(2)} s`,
       build.track ? `Minecart track: ${build.track.L} blocks each way, ${build.track.lanes} lane${build.track.lanes > 1 ? 's' : ''} (${build.track.even} on even ticks, ${build.track.odd} on odd ticks).`
         : twoSnakes ? 'Two snakes (20 Hz): the button starts both.' : 'One snake.'];
+    if (build.loopPeriod) {
+      const fires = [...build.fire.values()], gap = (build.loopPeriod + Math.min(...fires) - Math.max(...fires)) / 20;
+      lines.push(`Loop lever beside the button: turn it on and the song starts again ${gap.toFixed(1)} s after its last note.`);
+    }
     if (build.track && build.track.far > 45) lines.push('The outer lanes are over 45 blocks from the rail: notes that far are hard to hear. Raise the arm length or thin out the notes.');
     const say = (key, text) => { if (rep[key]) lines.push(`${text}: ${rep[key]}`); };
     say('swapped instrument', 'Moved to another instrument to fit');
@@ -681,6 +807,9 @@ function draw() {
       ctx.lineTo(px + c - ox * c * 0.4 + oz * c * 0.4, pz + c - oz * c * 0.4 + ox * c * 0.4);
       ctx.fill();
       if (s >= 16) { ctx.fillStyle = '#fff'; ctx.font = `${Math.round(s * 0.4)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(d, px + c - ox * c * 0.1, pz + c - oz * c * 0.1); }
+    } else if (st.startsWith('lever')) {
+      ctx.fillStyle = '#7d7d84'; ctx.fillRect(px + s * 0.2, pz + s * 0.2, s * 0.6, s * 0.6);
+      ctx.fillStyle = '#e6739f'; ctx.fillRect(px + s * 0.42, pz + s * 0.1, s * 0.16, s * 0.6);
     } else if (st.startsWith('stone_button')) {
       ctx.fillStyle = '#f2f2f2'; ctx.fillRect(px + 1, pz + 1, s - 2, s - 2);
       ctx.fillStyle = '#e6739f'; ctx.fillRect(px + s * 0.3, pz + s * 0.3, s * 0.4, s * 0.4);
@@ -849,12 +978,14 @@ function showHover(e) {
   let text = '';
   if (n.startsWith('note_block')) {
     const inst = n.match(/instrument=(\w+)/)[1], note = +n.match(/note=(\d+)/)[1], low = M.INSTR[inst].low;
-    text = `Note block: ${inst}, ${note} click${note === 1 ? '' : 's'}${low === null ? '' : ` (${pitchName(low + note)})`}, on ${M.INSTR[inst].block.replace(/\[.*/, '')}, plays at ${(result.build.noteGt.get(`${x},0,${z}`) / 20).toFixed(2)} s`;
+    text = `Note block: ${inst}, ${note} click${note === 1 ? '' : 's'}${low === null ? '' : ` (${pitchName(low + note)})`}, on ${(b.get(`${x},-1,${z}`) || '').replace(/\[.*/, '').replace(/_/g, ' ')}, plays at ${(result.build.noteGt.get(`${x},0,${z}`) / 20).toFixed(2)} s`;
   } else if (above.startsWith('repeater')) text = `Repeater, ${above.match(/delay=(\d)/)[1]} tick delay`;
   else if (above.startsWith('redstone_wire')) text = 'Redstone dust';
   else if (above.startsWith('powered_rail')) text = x <= 1 ? 'Start rail: put the minecart here' : 'Powered rail (kept on by the redstone block under it)';
   else if (above.startsWith('rail')) text = 'Rail';
+  else if ((b.get(`${x},2,${z}`) || '').startsWith('lever')) text = 'Loop lever: on, the song repeats; off, it plays once';
   else if (b.get(`${x},2,${z}`)) text = 'Start: press this button';
+  else if (result.build.loopPeriod && x === -2 && z === 2) text = 'Loop switch: the lever turns this torch off';
   else if (above === M.blocks().beat) text = 'Beat block: powers the arms beside it';
   else if (above) text = `Second-snake starter: ${above.replace(/\[.*/, '').replace(/_/g, ' ')}`;
   $('hover').textContent = text;

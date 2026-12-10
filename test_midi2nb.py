@@ -105,7 +105,7 @@ def run_checks(b, steps):
             continue
         notes += 1
         inst = s.split("instrument=")[1].split(",")[0]
-        assert bl.get((x, y - 1, z)) == m.INSTR[inst]["block"], (x, y, z)
+        assert bl.get((x, y - 1, z)) == m.INST_BLOCK.get(inst, m.INSTR[inst]["block"]), (x, y, z)
         assert (x, y + 1, z) not in bl, f"block above note at {(x, y, z)}"
         side = [bl.get((x + dx, y, z + dz)) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
         assert side.count(m.ARM) == 1, (x, y, z, side)
@@ -118,9 +118,9 @@ def run_checks(b, steps):
                 n = bl.get((x + dx, y, z + dz), "")
                 if n.startswith("redstone_wire"):
                     assert f"{name}=side" in s, f"stray dust contact at {(x, y, z)}"
-    # 4. nothing falls: blocks under every sand block
+    # 4. nothing falls: blocks under every sand, gravel or concrete powder block
     for (x, y, z), s in bl.items():
-        if s == "sand":
+        if s in m.DATA["instrument_blocks"]["snare"]:
             assert (x, y - 1, z) in bl
     return notes
 
@@ -177,6 +177,18 @@ if __name__ == "__main__":
             snakes = 2 if any(s.startswith("sticky_piston") for s in b.blocks.values()) else 1
             assert snakes == (2 if hz == 20 else 1)
             print(f"ok {hz} Hz: {len(steps)} beats, {n} note blocks, {snakes} snake(s), {rows} rows, {w}x{h}x{l}")
+        # loop lever (both ways back to the start), on a glass floor with other instrument blocks
+        for hz, row in ((20, 32), (10, 20)):
+            m.set_blocks("glass", None, None, {"snare": "gravel", "hat": "red_stained_glass"})
+            steps, rep = m.read_notes(mid, {}, hz=hz, sustain=0.5)
+            m.budget(steps, 28)
+            b = m.build_song(steps, hz, row=row, max_arm=7, loop=True)
+            run_checks(b, steps)
+            span = max(b.fire.values()) - min(b.fire.values())
+            assert b.loop_period >= span + m.LOOP_GAP, (b.loop_period, span)
+            assert b.blocks[(-3, 2, 2)].startswith("lever") and "gravel" in m.materials(b)
+            print(f"ok loop {hz} Hz, row {row}: the song repeats every {b.loop_period / 20:.2f} s ({span / 20:.2f} s of notes)")
+        m.set_blocks()
         # track layout: exact timing, and every note sits next to where the cart is when it plays
         for hz in (10, 20):
             steps, rep = m.read_notes(mid, {}, hz=hz, sustain=0.5)

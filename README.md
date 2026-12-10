@@ -12,7 +12,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 
 **Pick a layout**
 - **Minecart track** (default): sit in the cart, press the button, and ride beside the notes as they play, out and back. Fast parts are spread over lanes side by side.
-- **Snake**: a compact build you stand next to and start with a button.
+- **Snake**: a compact build you stand next to and start with a button. Add a loop lever and the song repeats until you turn it off.
 
 **Shape the song**
 - Pick a note block instrument for each MIDI part, or untick parts and instruments to leave them out.
@@ -22,7 +22,8 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 - For detected audio: strictness, chord snapping, a quiet-note cutoff and a max-notes-at-once limit.
 
 **Pick the blocks**
-- Swap the floor, beat and arm blocks (smooth stone, white and light gray concrete by default) for cheaper or nicer ones: cobblestone, stone bricks, deepslate, quartz, any concrete color and more.
+- Swap the floor, beat and arm blocks (smooth stone, white and light gray concrete by default) for cheaper or nicer ones: cobblestone, stone bricks, deepslate, quartz, any concrete color and more. The floor can also be glass or stained glass.
+- Pick the block under each instrument from the ones that give the same sound: any planks for bass, sand, gravel or concrete powder for snare, glass for hat, any wool for guitar, cut or chiseled copper for trumpets, and more.
 - On the track, lanes are packed with 3 empty blocks between a lane's outermost note block and the next lane, and one redstone block powers every 17 rails.
 
 **Check it**
@@ -49,6 +50,7 @@ The same generator as a command line tool, with the same output as the website f
     python midi2nb.py clip.mp3 --strictness standard --save-midi
     python midi2nb.py song.mid --layout snake --keep 4-30 --cut 12-14 --mcfunction
     python midi2nb.py song.mid --floor-block cobblestone --beat-block quartz_block --arm-block blue_concrete
+    python midi2nb.py song.mid --layout snake --loop --floor-block glass --instrument-block bass=spruce_planks
 
 - Audio and video need [ffmpeg](https://ffmpeg.org) on the PATH. The model downloads once into `~/.cache/midiblock`.
 - `python midi2nb.py --help` lists every option.
@@ -72,6 +74,8 @@ Tests:
 - Builds were placed in a real Minecraft 26.3 server with the `.mcfunction` export. Every note block fired once, on its expected game tick, with the expected instrument.
 - On the track, a real minecart was beside each note when it played: usually within 1 block, at most about 3 at the turn.
 - The minecart speed (8 blocks/s) was measured in the same server.
+- Every block offered under an instrument was placed under a note block in the same server and gave that instrument.
+- The loop lever and glass floors were tested there too: with the lever on, the song played again on the expected ticks; turned off, it stopped after the current round.
 
 ## Limits
 

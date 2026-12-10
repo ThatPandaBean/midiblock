@@ -64,15 +64,59 @@ const DATA = {
     'white_concrete', 'light_gray_concrete', 'gray_concrete', 'black_concrete', 'brown_concrete', 'red_concrete', 'orange_concrete',
     'yellow_concrete', 'lime_concrete', 'green_concrete', 'cyan_concrete', 'light_blue_concrete', 'blue_concrete',
     'purple_concrete', 'magenta_concrete', 'pink_concrete', 'white_terracotta', 'terracotta'],
+  glass_floor: [
+    'glass', 'tinted_glass', 'white_stained_glass', 'light_gray_stained_glass', 'gray_stained_glass',
+    'black_stained_glass', 'brown_stained_glass', 'red_stained_glass', 'orange_stained_glass', 'yellow_stained_glass',
+    'lime_stained_glass', 'green_stained_glass', 'cyan_stained_glass', 'light_blue_stained_glass', 'blue_stained_glass',
+    'purple_stained_glass', 'magenta_stained_glass', 'pink_stained_glass'],
+  instrument_blocks: {
+    harp: [
+      'dirt', 'coarse_dirt', 'rooted_dirt', 'podzol', 'mud', 'moss_block'],
+    bass: [
+      'oak_planks', 'spruce_planks', 'birch_planks', 'jungle_planks', 'acacia_planks', 'dark_oak_planks',
+      'mangrove_planks', 'cherry_planks', 'pale_oak_planks', 'bamboo_planks', 'crimson_planks', 'warped_planks'],
+    basedrum: [
+      'stone', 'smooth_stone', 'cobblestone', 'stone_bricks', 'polished_andesite', 'polished_diorite', 'polished_granite',
+      'deepslate_bricks', 'polished_deepslate', 'cobbled_deepslate', 'bricks', 'mud_bricks', 'sandstone', 'quartz_block',
+      'white_concrete', 'light_gray_concrete', 'gray_concrete', 'black_concrete', 'brown_concrete', 'red_concrete',
+      'orange_concrete', 'yellow_concrete', 'lime_concrete', 'green_concrete', 'cyan_concrete', 'light_blue_concrete',
+      'blue_concrete', 'purple_concrete', 'magenta_concrete', 'pink_concrete', 'white_terracotta', 'terracotta'],
+    snare: [
+      'sand', 'red_sand', 'gravel', 'white_concrete_powder', 'light_gray_concrete_powder', 'gray_concrete_powder',
+      'black_concrete_powder', 'brown_concrete_powder', 'red_concrete_powder', 'orange_concrete_powder',
+      'yellow_concrete_powder', 'lime_concrete_powder', 'green_concrete_powder', 'cyan_concrete_powder',
+      'light_blue_concrete_powder', 'blue_concrete_powder', 'purple_concrete_powder', 'magenta_concrete_powder',
+      'pink_concrete_powder'],
+    hat: [
+      'glass', 'tinted_glass', 'white_stained_glass', 'light_gray_stained_glass', 'gray_stained_glass',
+      'black_stained_glass', 'brown_stained_glass', 'red_stained_glass', 'orange_stained_glass', 'yellow_stained_glass',
+      'lime_stained_glass', 'green_stained_glass', 'cyan_stained_glass', 'light_blue_stained_glass', 'blue_stained_glass',
+      'purple_stained_glass', 'magenta_stained_glass', 'pink_stained_glass'],
+    guitar: [
+      'white_wool', 'light_gray_wool', 'gray_wool', 'black_wool', 'brown_wool', 'red_wool', 'orange_wool', 'yellow_wool',
+      'lime_wool', 'green_wool', 'cyan_wool', 'light_blue_wool', 'blue_wool', 'purple_wool', 'magenta_wool', 'pink_wool'],
+    trumpet: [
+      'waxed_copper_block', 'waxed_cut_copper', 'waxed_chiseled_copper'],
+    trumpet_exposed: [
+      'waxed_exposed_copper', 'waxed_exposed_cut_copper', 'waxed_exposed_chiseled_copper'],
+    trumpet_weathered: [
+      'waxed_weathered_copper', 'waxed_weathered_cut_copper', 'waxed_weathered_chiseled_copper'],
+    trumpet_oxidized: [
+      'waxed_oxidized_copper', 'waxed_oxidized_cut_copper', 'waxed_oxidized_chiseled_copper'],
+  },
 };
 const INSTR = DATA.instruments, INSTR_ORDER = Object.keys(INSTR);
 let FLOOR = 'smooth_stone', STEP = 'white_concrete', ARM = 'light_gray_concrete', START = 'white_concrete';
+let INST_BLOCK = {};                                     // instrument -> block under its note blocks, when not the default
 // swap the building blocks (same as midi2nb.set_blocks): floor under the redstone, beat + start blocks, arm blocks
-function setBlocks(floor = null, beat = null, arm = null) {
-  for (const v of [floor, beat, arm]) if (v !== null && !DATA.build_blocks.includes(v)) throw new Error(`${v} can't be used as a building block.`);
+function setBlocks(floor = null, beat = null, arm = null, instruments = {}) {
+  if (floor !== null && !DATA.build_blocks.includes(floor) && !DATA.glass_floor.includes(floor)) throw new Error(`${floor} can't be used as the floor.`);
+  for (const v of [beat, arm]) if (v !== null && !DATA.build_blocks.includes(v)) throw new Error(`${v} can't be used as a building block.`);
+  for (const [inst, v] of Object.entries(instruments)) if (!DATA.instrument_blocks[inst]?.includes(v)) throw new Error(`${v} can't go under ${inst} note blocks.`);
   FLOOR = floor || 'smooth_stone'; STEP = beat || 'white_concrete'; ARM = arm || 'light_gray_concrete'; START = STEP;
+  INST_BLOCK = { ...instruments };
 }
-const blocks = () => ({ floor: FLOOR, beat: STEP, arm: ARM });
+const blocks = () => ({ floor: FLOOR, beat: STEP, arm: ARM, instruments: { ...INST_BLOCK } });
 const DIRS = { '1,0': 'east', '-1,0': 'west', '0,1': 'south', '0,-1': 'north' };
 const dirName = d => DIRS[d[0] + ',' + d[1]];
 
@@ -349,7 +393,7 @@ function placeStep(b, x, z, notes, maxArm, tick, fire) {
       b.put(nx, 0, az, `note_block[instrument=${inst},note=${note},powered=false]`);
       b.fire.set(nx + ',0,' + az, fire);
       b.stepOf.set(nx + ',0,' + az, tick);
-      b.put(nx, -1, az, INSTR[inst].block);
+      b.put(nx, -1, az, INST_BLOCK[inst] || INSTR[inst].block);
       if (INSTR[inst].falls) b.put(nx, -2, az, FLOOR);
     });
   }
@@ -390,6 +434,7 @@ function layout(steps, row = 32, maxArm = 7, start = null, button = true) {
     for (const c of path) cum += c[4];
     placeStep(b, x, z, steps.get(tick), maxArm, tick, 2 * cum);
   }
+  b.end = [x, z, dx, 2 * cum];                       // last beat block and when it is powered, for the loop
   return b;
 }
 
@@ -427,7 +472,8 @@ const GADGET_GT = 11, SONG_OFFSET = 12;
 const notesOf = m => [...m.values()].map(([i, n]) => [i, n]);
 
 // steps keyed by ticks of 1/hz s -> a Build whose note blocks all play at the right time
-function buildSong(steps, hz = 20, row = 32, maxArm = 7) {
+// loop: add a lever that makes the song start again after its last note
+function buildSong(steps, hz = 20, row = 32, maxArm = 7, loop = false) {
   if (!steps.size) throw new Error('no notes found in the MIDI file.');
   const t0 = Math.min(...steps.keys()), scale = 20 / hz;
   const rel = new Map([...steps].map(([t, v]) => [(t - t0) * scale, notesOf(v)]));
@@ -435,6 +481,7 @@ function buildSong(steps, hz = 20, row = 32, maxArm = 7) {
   if (!odd.length) {
     const b = layout(new Map([...rel].map(([g, v]) => [Math.floor(g / 2) + 1, v])), row, maxArm, 0);
     for (const [p, k] of b.stepOf) b.noteGt.set(p, (k - 1) * 2);
+    if (loop) addLoop(b, maxArm);
     return b;
   }
   const b = layout(new Map(even.map(([g, v]) => [(SONG_OFFSET + g) / 2, v])), row, maxArm, 0);
@@ -448,7 +495,43 @@ function buildSong(steps, hz = 20, row = 32, maxArm = 7) {
     b.noteGt.set(p, GADGET_GT + 2 * o.stepOf.get(k) - SONG_OFFSET);
   }
   gadget(b);
+  if (loop) addLoop(b, maxArm);
   return b;
+}
+
+const LOOP_GAP = 20;       // game ticks of silence between the last note and the next round's first note (at least)
+
+// A wire from the last beat block around the outside of the build back into the start block, through a repeater
+// that a lever unlocks (lever off: the song plays once). Same as ../midi2nb.py add_loop. Sets b.loopPeriod.
+function addLoop(b, maxArm) {
+  const [x, z, dx, tEnd] = b.end;
+  const [mn, size] = bounds(b), mxx = mn[0] + size[0] - 1, mxz = mn[2] + size[2] - 1;
+  const zb = z > 0 ? maxArm + 2 : maxArm + 3;
+  if (zb < 4) throw new Error('the loop needs an arm length of 2 or more.');
+  const points = dx === 1 && z > 0 ? [[mxx + 3, z], [mxx + 3, mxz + 3], [mn[0] - 3, mxz + 3], [mn[0] - 3, zb], [0, zb], [0, 3]]
+    : dx === 1 ? [[mxx + 3, z], [mxx + 3, zb], [0, zb], [0, 3]]
+    : [[mn[0] - 3, z], [mn[0] - 3, zb], [0, zb], [0, 3]];
+  const pos = [[x, z]];
+  for (const [px, pz] of points) {
+    while (pos.at(-1)[0] !== px || pos.at(-1)[1] !== pz) {
+      const [cx, cz] = pos.at(-1);
+      pos.push([cx + Math.sign(px - cx), cz + Math.sign(pz - cz)]);
+    }
+  }
+  pos.push([0, 2]);                                  // the lever's gate
+  const cells = pos.slice(1, -1).map(([cx, cz], i) => [cx, cz, [cx - pos[i][0], cz - pos[i][1]], [pos[i + 2][0] - cx, pos[i + 2][1] - cz]]);
+  const fires = [...b.fire.values()], first = Math.min(...fires), last = Math.max(...fires);
+  // the start block is powered again tEnd + 2*d + 4 game ticks after the first time (gate and feed: 2 each)
+  let d = Math.max(1, Math.ceil((last + LOOP_GAP - first - tEnd - 4) / 2)), path;
+  while ((path = fill(cells, d)) === null) if (++d > 4 * cells.length) throw new Error('could not time the loop wire.');
+  placePath(b, path);
+  b.loopPeriod = tEnd + 2 * d + 4;
+  b.put(0, 0, 2, FLOOR); b.put(0, 1, 2, 'repeater[delay=1,facing=south,locked=true,powered=false]');
+  b.put(0, 0, 1, FLOOR); b.put(0, 1, 1, 'repeater[delay=1,facing=south,locked=false,powered=false]');
+  b.put(-1, 0, 2, FLOOR); b.put(-1, 1, 2, 'repeater[delay=1,facing=west,locked=false,powered=true]');
+  b.put(-2, 1, 2, 'redstone_wall_torch[facing=east,lit=true]');
+  b.put(-3, 0, 2, FLOOR); b.put(-3, 1, 2, START);
+  b.put(-3, 2, 2, 'lever[face=floor,facing=north,powered=false]');
 }
 
 
@@ -480,7 +563,7 @@ function placeArmStep(b, x, z, notes, side, fire, tick) {
     b.put(nx, 0, az, `note_block[instrument=${inst},note=${note},powered=false]`);
     b.fire.set(nx + ',0,' + az, fire);
     b.stepOf.set(nx + ',0,' + az, tick);
-    b.put(nx, -1, az, INSTR[inst].block);
+    b.put(nx, -1, az, INST_BLOCK[inst] || INSTR[inst].block);
     if (INSTR[inst].falls) b.put(nx, -2, az, FLOOR);
   });
 }

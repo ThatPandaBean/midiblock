@@ -43,16 +43,25 @@ INSTR = DATA["instruments"]
 INSTR_ORDER = list(INSTR)
 
 FLOOR, STEP, ARM, START = "smooth_stone", "white_concrete", "light_gray_concrete", "white_concrete"
+INST_BLOCK = {}            # instrument -> block under its note blocks, when not the default
 
 
-def set_blocks(floor=None, beat=None, arm=None):
-    """Swap the building blocks: floor under the redstone, beat blocks (and the start blocks), arm blocks."""
-    global FLOOR, STEP, ARM, START
-    for name, value in (("floor", floor), ("beat", beat), ("arm", arm)):
-        if value is not None and value not in DATA["build_blocks"]:
-            sys.exit(f"--{name}-block must be one of: {', '.join(DATA['build_blocks'])}")
+def set_blocks(floor=None, beat=None, arm=None, instruments=None):
+    """Swap the building blocks: floor under the redstone (glass allowed), beat blocks (and the start blocks),
+    arm blocks, and {instrument: block} for the blocks under note blocks."""
+    global FLOOR, STEP, ARM, START, INST_BLOCK
+    for name, value, allowed in (("floor", floor, DATA["build_blocks"] + DATA["glass_floor"]),
+                                 ("beat", beat, DATA["build_blocks"]), ("arm", arm, DATA["build_blocks"])):
+        if value is not None and value not in allowed:
+            sys.exit(f"--{name}-block must be one of: {', '.join(allowed)}")
+    for inst, block in (instruments or {}).items():
+        if inst not in DATA["instrument_blocks"]:
+            sys.exit(f"--instrument-block: {inst} has only one block; choices exist for {', '.join(DATA['instrument_blocks'])}")
+        if block not in DATA["instrument_blocks"][inst]:
+            sys.exit(f"--instrument-block: {inst} must be one of: {', '.join(DATA['instrument_blocks'][inst])}")
     FLOOR, STEP, ARM = floor or "smooth_stone", beat or "white_concrete", arm or "light_gray_concrete"
     START = STEP
+    INST_BLOCK = dict(instruments or {})
 DIRS = {(1, 0): "east", (-1, 0): "west", (0, 1): "south", (0, -1): "north"}
 GADGET_GT = 11          # game ticks from the start block to the second snake's start block
 SONG_OFFSET = 12        # 20 Hz with two snakes: first note plays this many game ticks after the press
@@ -494,7 +503,7 @@ def place_step(b, x, z, notes, max_arm, tick, fire):
             nx = x + (1 if i % 2 == 0 else -1)
             b.put((nx, 0, az), f"note_block[instrument={inst},note={note},powered=false]")
             b.fire[(nx, 0, az)] = fire
-            block = INSTR[inst]["block"]
+            block = INST_BLOCK.get(inst, INSTR[inst]["block"])
             b.put((nx, -1, az), block)
             if INSTR[inst].get("falls"):
                 b.put((nx, -2, az), FLOOR)
@@ -543,6 +552,7 @@ def layout(steps, row=32, max_arm=7, start=None, button=True):
         place_step(b, x, z, steps[tick], max_arm, tick, 2 * cum)
         for pos in set(b.fire) - before:
             b.step_of[pos] = tick
+    b.end = (x, z, dx, 2 * cum)                        # last beat block and when it is powered, for the loop
     return b
 
 
@@ -580,8 +590,9 @@ def gadget(b, ox=0, oz=0, flip=False):
     put(-1, 1, -5, "repeater[delay=1,facing=east,locked=false,powered=true]")       # locks the gate while the button is up
 
 
-def build_song(steps, hz=20, row=32, max_arm=7):
-    """steps keyed by ticks of 1/hz s. Returns a Build whose note blocks all play at the right time."""
+def build_song(steps, hz=20, row=32, max_arm=7, loop=False):
+    """steps keyed by ticks of 1/hz s. Returns a Build whose note blocks all play at the right time.
+    loop: add a lever that makes the song start again 1 s after its last note."""
     if not steps:
         sys.exit("no notes found in the MIDI file")
     t0 = min(steps)
@@ -591,6 +602,8 @@ def build_song(steps, hz=20, row=32, max_arm=7):
     if not odd:                                                    # one snake is enough (always at 10 Hz)
         b = layout({g // 2 + 1: v for g, v in rel.items()}, row, max_arm, start=0)
         b.note_gt = {p: (k - 1) * 2 for p, k in b.step_of.items()}
+        if loop:
+            add_loop(b, max_arm)
         return b
     even = {g: v for g, v in rel.items() if not g % 2}
     b = layout({(SONG_OFFSET + g) // 2: v for g, v in even.items()}, row, max_arm, start=0)
@@ -602,7 +615,53 @@ def build_song(steps, hz=20, row=32, max_arm=7):
         b.fire[(-x - 2, y, -z - 6)] = GADGET_GT + f
         b.note_gt[(-x - 2, y, -z - 6)] = GADGET_GT + 2 * o.step_of[(x, y, z)] - SONG_OFFSET
     gadget(b)
+    if loop:
+        add_loop(b, max_arm)
     return b
+
+
+LOOP_GAP = 20              # game ticks of silence between the last note and the first note of the next round
+
+
+def add_loop(b, max_arm):
+    """A wire from the last beat block around the outside of the build back into the start block, through a
+    repeater that a lever unlocks (lever off: the song plays once). Sets b.loop_period in game ticks."""
+    x, z, dx, t_end = b.end
+    (mnx, _, mnz), size = bounds(b)
+    mxx, mxz = mnx + size[0] - 1, mnz + size[2] - 1
+    # the wire comes back between the first two rows (or just past the only row), where no note block is near
+    zb = max_arm + 2 if z > 0 else max_arm + 3
+    if zb < 4:
+        sys.exit("the loop needs --max-arm 2 or more")
+    if dx == 1 and z > 0:
+        points = [(mxx + 3, z), (mxx + 3, mxz + 3), (mnx - 3, mxz + 3), (mnx - 3, zb), (0, zb), (0, 3)]
+    elif dx == 1:
+        points = [(mxx + 3, z), (mxx + 3, zb), (0, zb), (0, 3)]
+    else:
+        points = [(mnx - 3, z), (mnx - 3, zb), (0, zb), (0, 3)]
+    pos = [(x, z)]
+    for px, pz in points:
+        while pos[-1] != (px, pz):
+            cx, cz = pos[-1]
+            pos.append((cx + (px > cx) - (px < cx), cz + (pz > cz) - (pz < cz)))
+    pos.append((0, 2))                                 # the lever's gate
+    cells = [(cx, cz, (cx - pos[i][0], cz - pos[i][1]), (pos[i + 2][0] - cx, pos[i + 2][1] - cz))
+             for i, (cx, cz) in enumerate(pos[1:-1])]
+    first, last = min(b.fire.values()), max(b.fire.values())
+    # the start block is powered again t_end + 2*d + 4 game ticks after the first time (gate and feed: 2 each)
+    d = max(1, -(-(last + LOOP_GAP - first - t_end - 4) // 2))
+    while (path := fill(cells, d)) is None:
+        d += 1
+        if d > 4 * len(cells):
+            sys.exit("could not time the loop wire")
+    place_path(b, path)
+    b.loop_period = t_end + 2 * d + 4
+    b.put((0, 0, 2), FLOOR); b.put((0, 1, 2), "repeater[delay=1,facing=south,locked=true,powered=false]")   # gate
+    b.put((0, 0, 1), FLOOR); b.put((0, 1, 1), "repeater[delay=1,facing=south,locked=false,powered=false]")  # into the start block
+    b.put((-1, 0, 2), FLOOR); b.put((-1, 1, 2), "repeater[delay=1,facing=west,locked=false,powered=true]")  # locks the gate
+    b.put((-2, 1, 2), "redstone_wall_torch[facing=east,lit=true]")    # off while the lever is on
+    b.put((-3, 0, 2), FLOOR); b.put((-3, 1, 2), START)
+    b.put((-3, 2, 2), "lever[face=floor,facing=north,powered=false]")
 
 
 
@@ -640,7 +699,7 @@ def place_arm_step(b, x, z, notes, side, fire):
         az, nx = z + side * (2 + i // 2), x + (1 if i % 2 == 0 else -1)
         b.put((nx, 0, az), f"note_block[instrument={inst},note={note},powered=false]")
         b.fire[(nx, 0, az)] = fire
-        b.put((nx, -1, az), INSTR[inst]["block"])
+        b.put((nx, -1, az), INST_BLOCK.get(inst, INSTR[inst]["block"]))
         if INSTR[inst].get("falls"):
             b.put((nx, -2, az), FLOOR)
 
@@ -950,11 +1009,14 @@ def main(argv=None):
     p.add_argument("--floor-block", help="block under the redstone (default smooth_stone)")
     p.add_argument("--beat-block", help="beat and start blocks (default white_concrete)")
     p.add_argument("--arm-block", help="arm blocks beside the note blocks (default light_gray_concrete)")
+    p.add_argument("--instrument-block", action="append", default=[], metavar="INSTRUMENT=BLOCK",
+                   help="block under an instrument's note blocks, e.g. bass=spruce_planks (repeatable; see nbdata.json)")
     p.add_argument("--transpose", type=int, default=0, help="semitones, not applied to drums")
     p.add_argument("--hz", type=int, choices=(10, 20), default=20, help="timing: 20 adds a second snake for odd game ticks")
     p.add_argument("--sustain", type=float, default=0.5, help="replay held wind/brass/synth notes every N seconds (0 = off)")
     p.add_argument("--no-swap", action="store_true", help="move out-of-range notes by octaves instead of swapping instrument")
     p.add_argument("--mcfunction", action="store_true", help="also write setblock commands (.mcfunction)")
+    p.add_argument("--loop", action="store_true", help="snake: add a lever beside the button that repeats the song")
     p.add_argument("--strictness", choices=list(STRICTNESS), default="standard", help="audio: how sure a note must be")
     p.add_argument("--quiet", type=int, default=0, help="audio: leave out notes quieter than this (0-127)")
     p.add_argument("--max-at-once", type=int, default=9, help="audio: keep only the loudest N notes that start together (9 = any)")
@@ -963,7 +1025,11 @@ def main(argv=None):
     p.add_argument("--keep", type=span, help="keep only this range, in seconds, e.g. 4-30")
     p.add_argument("--cut", type=span, action="append", default=[], help="remove this section, e.g. 12.5-14 (repeatable)")
     a = p.parse_args(argv)
-    set_blocks(a.floor_block, a.beat_block, a.arm_block)
+    if any("=" not in v for v in a.instrument_block):
+        sys.exit("--instrument-block takes INSTRUMENT=BLOCK, e.g. bass=spruce_planks")
+    set_blocks(a.floor_block, a.beat_block, a.arm_block, dict(v.split("=", 1) for v in a.instrument_block))
+    if a.loop and a.layout != "snake":
+        sys.exit("--loop works with --layout snake only (on the track you would have to re-board the cart)")
     if a.max_arm is None:
         a.max_arm = 4 if a.layout == "track" else 7
     if not 1 <= a.max_arm <= 13:
@@ -995,7 +1061,7 @@ def main(argv=None):
         dropped = budget(steps, 4 * a.max_arm)
         if dropped:
             rep["dropped (beat full)"] = dropped
-        b = build_song(steps, a.hz, a.row, a.max_arm)
+        b = build_song(steps, a.hz, a.row, a.max_arm, a.loop)
     else:
         b = build_track(steps, a.hz, a.max_arm)                  # big chords spill into more lanes, nothing is dropped
         t = b.track
