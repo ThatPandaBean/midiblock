@@ -744,8 +744,7 @@ def build_track(steps, hz=20, max_arm=4):
     E = len(lanes[0])
 
     # ---- fixed parts: start, cart rails, feeders ----
-    for x in range(-1, L + 2):
-        b.put((x, 0, 0), FLOOR)
+    b.put((0, 0, 0), FLOOR)                                    # under the start block; the rest of the middle row stays empty
     b.put((-1, 0, -1), FLOOR); b.put((-1, 1, -1), START)          # block behind the cart (must stay a plain block)
     b.put((0, 0, -1), FLOOR); b.put((0, 1, -1), "powered_rail[shape=east_west,powered=false,waterlogged=false]")
     b.put((1, 0, -1), FLOOR); b.put((1, 1, -1), "rail[shape=east_west,waterlogged=false]")
@@ -753,12 +752,14 @@ def build_track(steps, hz=20, max_arm=4):
     b.put((-1, 0, 1), FLOOR); b.put((-1, 1, 1), START)            # stop block at the end of the ride
     for x in (0, 1):
         b.put((x, 0, 1), FLOOR); b.put((x, 1, 1), "rail[shape=east_west,waterlogged=false]")
+    # one redstone block powers its rail and 8 more each way (17 rails), so one goes under every 17th rail
+    sources = {min(x, L) for x in range(10, L + 9, 17)}
     for z in (-1, 1):
         for x in range(2, L + 1):
-            b.put((x, 0, z), "redstone_block")                    # keeps the track's powered rails on
+            b.put((x, 0, z), "redstone_block" if x in sources else FLOOR)
             b.put((x, 1, z), "powered_rail[shape=east_west,powered=true,waterlogged=false]")
     b.put((L + 1, 0, -1), FLOOR); b.put((L + 1, 1, -1), "rail[shape=south_west,waterlogged=false]")
-    b.put((L + 1, 1, 0), "rail[shape=north_south,waterlogged=false]")
+    b.put((L + 1, 0, 0), FLOOR); b.put((L + 1, 1, 0), "rail[shape=north_south,waterlogged=false]")
     b.put((L + 1, 0, 1), FLOOR); b.put((L + 1, 1, 1), "rail[shape=north_west,waterlogged=false]")
     b.put((-1, 0, 0), FLOOR); b.put((-1, 1, 0), "repeater[delay=1,facing=east,locked=false,powered=false]")
     b.put((-2, 0, 0), FLOOR); b.put((-2, 1, 0), START)            # G: powered 2 game ticks after the button

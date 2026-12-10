@@ -560,19 +560,21 @@ function buildTrack(steps, hz = 20, maxArm = 4) {
     }
   }
   const E = lanes[0].length, b = new Build();
-  for (let x = -1; x < L + 2; x++) b.put(x, 0, 0, FLOOR);
+  b.put(0, 0, 0, FLOOR);                               // under the start block; the rest of the middle row stays empty
   b.put(-1, 0, -1, FLOOR); b.put(-1, 1, -1, START);
   b.put(0, 0, -1, FLOOR); b.put(0, 1, -1, 'powered_rail[shape=east_west,powered=false,waterlogged=false]');
   b.put(1, 0, -1, FLOOR); b.put(1, 1, -1, 'rail[shape=east_west,waterlogged=false]');
   b.put(0, 1, 0, START); b.put(0, 2, 0, 'stone_button[face=floor,facing=east,powered=false]');
   b.put(-1, 0, 1, FLOOR); b.put(-1, 1, 1, START);
   for (const x of [0, 1]) { b.put(x, 0, 1, FLOOR); b.put(x, 1, 1, 'rail[shape=east_west,waterlogged=false]'); }
+  const sources = new Set();                           // one redstone block powers 17 rails, so one under every 17th
+  for (let x = 10; x < L + 9; x += 17) sources.add(Math.min(x, L));
   for (const z of [-1, 1]) for (let x = 2; x < L + 1; x++) {
-    b.put(x, 0, z, 'redstone_block');
+    b.put(x, 0, z, sources.has(x) ? 'redstone_block' : FLOOR);
     b.put(x, 1, z, 'powered_rail[shape=east_west,powered=true,waterlogged=false]');
   }
   b.put(L + 1, 0, -1, FLOOR); b.put(L + 1, 1, -1, 'rail[shape=south_west,waterlogged=false]');
-  b.put(L + 1, 1, 0, 'rail[shape=north_south,waterlogged=false]');
+  b.put(L + 1, 0, 0, FLOOR); b.put(L + 1, 1, 0, 'rail[shape=north_south,waterlogged=false]');
   b.put(L + 1, 0, 1, FLOOR); b.put(L + 1, 1, 1, 'rail[shape=north_west,waterlogged=false]');
   b.put(-1, 0, 0, FLOOR); b.put(-1, 1, 0, 'repeater[delay=1,facing=east,locked=false,powered=false]');
   b.put(-2, 0, 0, FLOOR); b.put(-2, 1, 0, START);
