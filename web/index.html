@@ -43,7 +43,11 @@
   #save:not(:disabled) { background: #e6739f; color: #000; border-color: #e6739f; font-weight: 600 }
   label { display: flex; align-items: center; justify-content: space-between; gap: 8px }
   label { white-space: nowrap }
-  label output { min-width: 2em; text-align: right; color: #bbb }
+  /* settings: name and value on one line, the control full width underneath */
+  #side { overflow-x: hidden }
+  .body > label:has(> input[type=range]), .body > label:has(> select) { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 8px; white-space: normal }
+  .body > label:has(> input[type=range]) > input, .body > label:has(> select) > select, .body > label > .bp { grid-column: 1 / -1; grid-row: 2; width: 100% }
+  label output { min-width: 2.5em; padding: 1px 9px; border-radius: 999px; background: #2a2a31; color: #f4a6c3; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums }
   small { color: #999 }
   .row { display: flex; gap: 8px }
   .row > * { flex: 1; min-width: 0 }
@@ -54,17 +58,29 @@
   #materials td:nth-child(2), #materials td:nth-child(3) { text-align: right; padding-left: 8px; white-space: nowrap }
   #channels label { font-size: 13px }
   #channels { display: flex; flex-direction: column; gap: 6px }
-  #channels select, #g-blocks select { padding: 4px 6px; width: 150px }
+  #channels select { padding: 4px 6px; flex: 1; min-width: 0 }
+  /* block picker: a swatch button that opens a grid of swatches */
+  .bp { position: relative }
+  .bp > button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left }
+  .bp > button::after { content: '▾'; margin-left: auto; color: #999 }
+  .sw { flex: none; width: 18px; height: 18px; border-radius: 4px; background: var(--c); box-shadow: inset 0 0 0 1px #0006, inset 0 2px 0 #ffffff22 }
+  .bp .grid { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); display: grid; grid-template-columns: repeat(auto-fill, minmax(30px, 1fr)); gap: 6px; padding: 8px; background: #18181c; border: 1px solid #444; border-radius: 10px; box-shadow: 0 8px 24px #000a }
+  .bp .grid button { aspect-ratio: 1; padding: 0; border-radius: 6px; border: 2px solid transparent; background: var(--c); box-shadow: inset 0 0 0 1px #0006 }
+  .bp .grid button:hover, .bp .grid button:focus-visible { border-color: #fff8; outline: none }
+  .bp .grid button[aria-checked=true] { border-color: #e6739f; box-shadow: 0 0 0 2px #e6739f55 }
   .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; font-size: 12px; color: #bbb }
   .legend label { justify-content: flex-start; gap: 4px }
   .legend input, #channels input[type=checkbox] { margin: 0; accent-color: #e6739f }
-  #channels label > span { flex: 1 }
+  #channels label > span { flex: none; min-width: 3.6em }
   .legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; background: var(--c) }
-  input[type=range] { -webkit-appearance: none; appearance: none; width: 96px; margin-left: auto !important; height: 18px; margin: 0; background: transparent; cursor: pointer }
-  input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #55555f }
-  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%; background: #e6739f }
-  input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: #55555f }
-  input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #e6739f }
+  /* sliders: pink fill up to the handle (--fill is set from the value), white handle with a pink ring */
+  input[type=range] { --fill: 50%; -webkit-appearance: none; appearance: none; width: 100%; height: 22px; margin: 0; background: transparent; cursor: pointer }
+  input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, #e6739f var(--fill), #34343c var(--fill)) }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: #fff; border: 3px solid #e6739f; box-shadow: 0 0 0 4px #e6739f2e; transition: box-shadow .15s }
+  input[type=range]:hover::-webkit-slider-thumb, input[type=range]:active::-webkit-slider-thumb { box-shadow: 0 0 0 7px #e6739f40 }
+  input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: #34343c }
+  input[type=range]::-moz-range-progress { height: 6px; border-radius: 3px; background: #e6739f }
+  input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 3px solid #e6739f; box-shadow: 0 0 0 4px #e6739f2e }
   input[type=range]:focus-visible { outline: 2px solid #e6739f; outline-offset: 2px }
   #faq { margin-top: auto; border: 1px solid #333; border-radius: 8px; padding: 10px; color: #bbb; font-size: 12px }
   #faq h2 { margin: 0 0 4px; font-size: 13px; color: #eee }
@@ -348,10 +364,60 @@ $('example').onclick = () => {
 // ---------- settings ----------
 for (const id of ['hz', 'swap']) $(id).onchange = () => rebuild();
 // building block pickers: same safe list as the Python version
+// approximate in-game colors, for the swatches only
+const BLOCK_COLORS = {
+  smooth_stone: '#a0a0a0', stone: '#7e7e7e', cobblestone: '#767676', stone_bricks: '#7a797a', polished_andesite: '#858786',
+  polished_diorite: '#c2c2c4', polished_granite: '#9a6b58', deepslate_bricks: '#474749', polished_deepslate: '#4a4a4d',
+  cobbled_deepslate: '#4e4e51', bricks: '#976154', mud_bricks: '#8a6b50', sandstone: '#d8cb9c', quartz_block: '#ebe5de',
+  white_concrete: '#cfd5d6', light_gray_concrete: '#7d7d73', gray_concrete: '#373a3e', black_concrete: '#08090e',
+  brown_concrete: '#603c20', red_concrete: '#8e2121', orange_concrete: '#e06101', yellow_concrete: '#f1af15',
+  lime_concrete: '#5ea918', green_concrete: '#495b24', cyan_concrete: '#157788', light_blue_concrete: '#2389c7',
+  blue_concrete: '#2c2e8f', purple_concrete: '#64209c', magenta_concrete: '#a9309f', pink_concrete: '#d5658e',
+  white_terracotta: '#d1b2a1', terracotta: '#985e43',
+};
+const nice = name => name.replace(/_/g, ' ');
+let openPicker = null;
 for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concrete'], ['blkarm', 'light_gray_concrete']]) {
-  for (const name of M.DATA.build_blocks) $(id).add(new Option(name.replace(/_/g, ' '), name, false, name === def));
-  $(id).onchange = () => rebuild();
+  const sel = $(id);
+  for (const name of M.DATA.build_blocks) sel.add(new Option(nice(name), name, false, name === def));
+  sel.hidden = true;
+  const wrap = document.createElement('div'), trigger = document.createElement('button'), grid = document.createElement('div');
+  wrap.className = 'bp';
+  trigger.type = 'button';
+  trigger.setAttribute('aria-haspopup', 'true');
+  grid.className = 'grid'; grid.hidden = true; grid.setAttribute('role', 'radiogroup');
+  const show = () => {
+    trigger.innerHTML = `<span class="sw" style="--c:${BLOCK_COLORS[sel.value]}"></span>${nice(sel.value)}`;
+    for (const b of grid.children) b.setAttribute('aria-checked', String(b.dataset.v === sel.value));
+  };
+  for (const name of M.DATA.build_blocks) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.v = name; b.title = nice(name);
+    b.setAttribute('role', 'radio'); b.setAttribute('aria-label', nice(name));
+    b.style.setProperty('--c', BLOCK_COLORS[name]);
+    b.onclick = e => { e.preventDefault(); sel.value = name; show(); close(); rebuild(); };
+    grid.append(b);
+  }
+  const close = () => { grid.hidden = true; trigger.setAttribute('aria-expanded', 'false'); if (openPicker === close) openPicker = null; };
+  trigger.onclick = e => {
+    e.preventDefault();
+    if (!grid.hidden) return close();
+    if (openPicker) openPicker();
+    grid.hidden = false; trigger.setAttribute('aria-expanded', 'true'); openPicker = close;
+    grid.querySelector('[aria-checked=true]')?.focus();
+  };
+  wrap.append(trigger, grid);
+  sel.after(wrap);
+  show();
 }
+document.addEventListener('click', e => { if (openPicker && !e.target.closest('.bp')) openPicker(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && openPicker) openPicker(); });
+
+// sliders: paint the filled part of the track up to the handle
+const paint = el => el.style.setProperty('--fill', ((el.value - el.min) / (el.max - el.min || 1) * 100) + '%');
+const paintAll = () => document.querySelectorAll('input[type=range]').forEach(paint);
+document.addEventListener('input', e => { if (e.target.type === 'range') paint(e.target); });
+paintAll();
 
 function showLayout() {
   const track = $('layout').value === 'track';
@@ -365,6 +431,7 @@ function showLayout() {
 }
 $('layout').onchange = () => {
   $('arm').value = $('layout').value === 'track' ? 4 : 7;
+  paint($('arm'));
   document.querySelector('output[for=arm]').textContent = $('arm').value;
   showLayout(); rebuild(); resetView();
 };
