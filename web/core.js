@@ -334,7 +334,7 @@ class Build {
   constructor() { this.blocks = new Map(); this.fire = new Map(); this.noteGt = new Map(); this.stepOf = new Map(); }
   put(x, y, z, state) {
     const k = x + ',' + y + ',' + z, old = this.blocks.get(k);
-    if (old !== undefined && old !== state) throw new Error(`layout bug: ${k} is ${old}, tried ${state}`);
+    if (old !== undefined && old !== state) throw Object.assign(new Error(`layout bug: ${k} is ${old}, tried ${state}`), { overlap: true });
     this.blocks.set(k, state);
   }
 }
@@ -375,35 +375,33 @@ function placePath(b, cells) {
   }
 }
 
+// a beat block with one arm toward +z, holding up to 2 * maxArm notes; returns how far the arm reaches
 function placeStep(b, x, z, notes, maxArm, tick, fire) {
   b.put(x, 0, z, FLOOR);
   b.put(x, 1, z, STEP);
   notes = [...notes].sort(noteOrder);
-  const cap = 2 * maxArm;
-  if (notes.length > 2 * cap) throw new Error(`${notes.length} notes in one beat, but one beat holds ${2 * cap} with arm length ${maxArm}. Raise the arm length or thin out the MIDI.`);
-  for (const [side, chunk] of [[1, notes.slice(0, cap)], [-1, notes.slice(cap)]]) {
-    if (!chunk.length) continue;
-    const cells = 1 + Math.ceil(chunk.length / 2);     // first arm cell is a spacer, no notes
-    for (let k = 1; k <= cells; k++) {
-      b.put(x, 0, z + side * k, ARM);
-      b.put(x, 1, z + side * k, wire([0, -side]));
-    }
-    chunk.forEach(([inst, note], i) => {
-      const az = z + side * (2 + Math.floor(i / 2)), nx = x + (i % 2 === 0 ? 1 : -1);
-      b.put(nx, 0, az, `note_block[instrument=${inst},note=${note},powered=false]`);
-      b.fire.set(nx + ',0,' + az, fire);
-      b.stepOf.set(nx + ',0,' + az, tick);
-      b.put(nx, -1, az, INST_BLOCK[inst] || INSTR[inst].block);
-      if (INSTR[inst].falls) b.put(nx, -2, az, FLOOR);
-    });
+  if (notes.length > 2 * maxArm) throw new Error(`${notes.length} notes in one beat, but one beat holds ${2 * maxArm} with arm length ${maxArm}. Raise the arm length or thin out the MIDI.`);
+  const cells = 1 + Math.ceil(notes.length / 2);       // first arm cell is a spacer, no notes
+  for (let k = 1; k <= cells; k++) {
+    b.put(x, 0, z + k, ARM);
+    b.put(x, 1, z + k, wire([0, -1]));
   }
+  notes.forEach(([inst, note], i) => {
+    const az = z + 2 + Math.floor(i / 2), nx = x + (i % 2 === 0 ? 1 : -1);
+    b.put(nx, 0, az, `note_block[instrument=${inst},note=${note},powered=false]`);
+    b.fire.set(nx + ',0,' + az, fire);
+    b.stepOf.set(nx + ',0,' + az, tick);
+    b.put(nx, -1, az, INST_BLOCK[inst] || INSTR[inst].block);
+    if (INSTR[inst].falls) b.put(nx, -2, az, FLOOR);
+  });
+  return cells;
 }
 
 // One snake. steps: Map(redstone tick -> [[inst, note], ...]). The start block is powered at redstone tick `start`.
 function layout(steps, row = 32, maxArm = 7, start = null, button = true) {
   if (!steps.size) throw new Error('no notes found in the MIDI file.');
   const b = new Build();
-  const pitch = 2 * (maxArm + 1) + 3;                 // z distance between snake rows
+  let reach = 0;                                     // how far the current row's arms reach toward +z
   b.put(0, 0, 0, FLOOR); b.put(0, 1, 0, START);
   if (button) b.put(0, 2, 0, 'stone_button[face=floor,facing=east,powered=false]');
   let x = 0, z = 0, dx = 1, rowX0 = 0, cum = 0;
@@ -414,14 +412,8 @@ function layout(steps, row = 32, maxArm = 7, start = null, button = true) {
     prev = tick;
     let path = null;
     if (Math.abs(x - rowX0) >= row) {                // time to turn
-      const xc = x + 4 * dx, cells = [];
-      for (const i of [1, 2, 3]) cells.push([x + dx * i, z, [dx, 0], [dx, 0]]);
-      cells.push([xc, z, [dx, 0], [0, 1]]);
-      for (let i = 1; i < pitch; i++) cells.push([xc, z + i, [0, 1], [0, 1]]);
-      cells.push([xc, z + pitch, [0, 1], [-dx, 0]]);
-      for (const i of [1, 2, 3]) cells.push([xc - dx * i, z + pitch, [-dx, 0], [-dx, 0]]);
-      path = fill(cells, d);
-      if (path) { z += pitch; dx = -dx; rowX0 = x; }
+      path = fill(turnCells(x, z, dx, 3, reach + 4)[0], d);   // 3 empty blocks past the row's widest arm
+      if (path) { z += reach + 4; reach = 0; dx = -dx; rowX0 = x; }
       else if (Math.abs(x - rowX0) > 4 * row) throw new Error(`no pause of 0.2 s or more to turn the snake about ${(tick / 10).toFixed(1)} s in. Try a longer row.`);
     }
     if (!path) {
@@ -432,7 +424,7 @@ function layout(steps, row = 32, maxArm = 7, start = null, button = true) {
     }
     placePath(b, path);
     for (const c of path) cum += c[4];
-    placeStep(b, x, z, steps.get(tick), maxArm, tick, 2 * cum);
+    reach = Math.max(reach, placeStep(b, x, z, steps.get(tick), maxArm, tick, 2 * cum));
   }
   b.end = [x, z, dx, 2 * cum];                       // last beat block and when it is powered, for the loop
   return b;
@@ -475,8 +467,23 @@ function buildSong(steps, hz = 20, row = 32, maxArm = 7, loop = false) {
     if (loop) addLoop(b, maxArm);
     return b;
   }
-  const b = pairLayout(new Map(even.map(([g, v]) => [(PAIR_OFFSET + g) / 2, v])),
-    new Map(odd.map(([g, v]) => [(PAIR_OFFSET + g - GADGET_GT) / 2, v])), row, maxArm);
+  const A = new Map(even.map(([g, v]) => [(PAIR_OFFSET + g) / 2, v]));
+  const B = new Map(odd.map(([g, v]) => [(PAIR_OFFSET + g - GADGET_GT) / 2, v]));
+  // rebuild with the row widths the last layout really had until every gap is 3 (same as ../midi2nb.py)
+  let guess = {}, best = null;
+  for (let tries = 0; tries < 8; tries++) {
+    let b;
+    try { b = pairLayout(A, B, row, maxArm, guess); } catch (e) {
+      if (e.overlap) { guess = Object.fromEntries(Object.entries(guess).map(([r, v]) => [r, v + 1])); continue; }
+      if (!best) throw e;
+      break;
+    }
+    const slack = Object.entries(b.guessed).map(([r, v]) => v - (b.reach[r] || 0)), total = slack.reduce((p, q) => p + q, 0);
+    if (slack.every(g => g >= 0) && (!best || total < best[0])) best = [total, b];
+    if (best && best[0] === 0) break;
+    guess = Object.fromEntries(Object.keys(b.guessed).map(r => [r, b.reach[r] || 0]));
+  }
+  const b = best[1];
   if (loop) addLoop(b, maxArm);
   return b;
 }
@@ -492,20 +499,30 @@ function turnCells(x, z, dx, s, length) {
   return [cells, xc];
 }
 
-// 20 Hz snake: two snakes side by side (same as ../midi2nb.py pair_layout). Rows are o apart; at each turn the
-// snake on the outside (top row of the pair) bends around the inside one, so it may only turn once that one has.
-function pairLayout(even, odd, row = 32, maxArm = 7) {
-  const b = new Build(), o = Math.max(2 * (maxArm + 1) + 3, 12);
+// 20 Hz snake: two snakes side by side (same as ../midi2nb.py pair_layout). At each turn the snake on the outside
+// (top row of the pair) bends around the inside one, so it may only turn once that one has. Every row's arms point
+// to +z and the next row starts 3 empty blocks past them; guess = {row: reach} for rows still filling up then.
+function pairLayout(even, odd, row = 32, maxArm = 7, guess = {}) {
+  const b = new Build();
+  const widest = Math.max(...[...even.values(), ...odd.values()].map(v => 1 + Math.ceil(v.length / 2)));
+  const lanes = [
+    { steps: even, x: 0, z: 0, dx: 1, row: 0, rowX0: 0, prev: 0, cum: 0, lead: [], gt0: 0, col: {}, done: !even.size },
+    { steps: odd, x: -2, z: 0, dx: 1, row: 1, rowX0: -2, prev: 0, cum: 0, lead: [], gt0: GADGET_GT, col: {}, done: !odd.size }];
+  const zr = { 0: 0 }, owner = { 0: 0, 1: 1 };
+  b.reach = {}; b.guessed = {};
+  const reach = r => {                                        // how far row r's arms reach, exact once it is finished
+    const lane = lanes[owner[r]];
+    if (lane.done || lane.row !== r) return b.reach[r] || 0;
+    return (b.guessed[r] = guess[r] ?? widest);
+  };
   b.put(0, 0, 0, FLOOR); b.put(0, 1, 0, START);
   b.put(0, 2, 0, 'stone_button[face=floor,facing=east,powered=false]');
   gadget(b, 0, 0, true);                                      // powers (-2, 1, 6)
   b.put(-2, 0, 6, FLOOR); b.put(-2, 1, 6, START);
-  const lead = [];
-  for (let z = 7; z < o; z++) lead.push([-2, z, [0, 1], [0, 1]]);
-  lead.push([-2, o, [0, 1], [1, 0]]);
-  const lanes = [
-    { steps: even, x: 0, z: 0, dx: 1, row: 0, rowX0: 0, prev: 0, cum: 0, lead: [], gt0: 0, col: {}, done: !even.size },
-    { steps: odd, x: -2, z: o, dx: 1, row: 1, rowX0: -2, prev: 0, cum: 0, lead, gt0: GADGET_GT, col: {}, done: !odd.size }];
+  zr[1] = Math.max(reach(0) + 4, 7);                          // clear of the starter
+  lanes[1].z = zr[1];
+  for (let z = 7; z < zr[1]; z++) lanes[1].lead.push([-2, z, [0, 1], [0, 1]]);
+  lanes[1].lead.push([-2, zr[1], [0, 1], [1, 0]]);
   const events = [];
   lanes.forEach((L, i) => { for (const t of L.steps.keys()) events.push([L.gt0 + 2 * t, i, t]); });
   events.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
@@ -529,9 +546,10 @@ function pairLayout(even, odd, row = 32, maxArm = 7) {
       else if (outer && M.done) { lim = M.front + 3 * dx; rows = 2; }   // go around where the inside snake ended
       const wait = outer && !M.done && mk <= k;
       if (!wait) {
-        const [cells, xc] = turnCells(x, z, dx, lim === null ? 3 : Math.max(3, dx * (lim - x) - 1), rows * o);
+        const nr = L.row + rows, zn = zr[nr - 1] + reach(nr - 1) + 4;
+        const [cells, xc] = turnCells(x, z, dx, lim === null ? 3 : Math.max(3, dx * (lim - x) - 1), zn - z);
         path = fill(cells, d);
-        if (path) { L.col[k] = xc; L.row += rows; z = L.row * o; x = xc - 4 * dx; dx = -dx; L.rowX0 = x; }
+        if (path) { L.col[k] = xc; L.row = nr; zr[nr] = zn; owner[nr] = i; z = zn; x = xc - 4 * dx; dx = -dx; L.rowX0 = x; }
       }
       if (!path && Math.abs(x - L.rowX0) > 4 * row) throw new Error(`no pause long enough to turn the snakes about ${((L.gt0 + 2 * tick - PAIR_OFFSET) / 20).toFixed(1)} s in. Try a longer row.`);
     }
@@ -544,7 +562,8 @@ function pairLayout(even, odd, row = 32, maxArm = 7) {
     placePath(b, path);
     for (const c of path) L.cum += c[4];
     const before = new Set(b.fire.keys());
-    placeStep(b, x, z, L.steps.get(tick), maxArm, tick, L.gt0 + 2 * L.cum);
+    const arm = placeStep(b, x, z, L.steps.get(tick), maxArm, tick, L.gt0 + 2 * L.cum);
+    b.reach[L.row] = Math.max(b.reach[L.row] || 0, arm);
     for (const p of b.fire.keys()) if (!before.has(p)) lane.set(p, i);
     Object.assign(L, { x, z, dx, front: x + dx });
     L.done = --left[i] === 0;

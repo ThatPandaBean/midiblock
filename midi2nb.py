@@ -483,30 +483,27 @@ def place_path(b, cells):
 
 
 def place_step(b, x, z, notes, max_arm, tick, fire):
+    """A beat block with one arm toward +z, holding up to 2 * max_arm notes. Returns how far the arm reaches."""
     b.put((x, 0, z), FLOOR)
     b.put((x, 1, z), STEP)
     notes = sorted(notes, key=lambda n: (INSTR_ORDER.index(n[0]), n[1]))
-    cap = 2 * max_arm
-    if len(notes) > 2 * cap:
-        sys.exit(f"{len(notes)} notes in one beat, but one beat holds {2 * cap} "
+    if len(notes) > 2 * max_arm:
+        sys.exit(f"{len(notes)} notes in one beat, but one beat holds {2 * max_arm} "
                  f"with --max-arm {max_arm}. Raise --max-arm or thin out the MIDI.")
-    for side, chunk in ((1, notes[:cap]), (-1, notes[cap:])):
-        if not chunk:
-            continue
-        cells = 1 + math.ceil(len(chunk) / 2)          # first arm cell is a spacer, no notes
-        for k in range(1, cells + 1):
-            az = z + side * k
-            b.put((x, 0, az), ARM)
-            b.put((x, 1, az), wire((0, -side)))
-        for i, (inst, note) in enumerate(chunk):
-            az = z + side * (2 + i // 2)
-            nx = x + (1 if i % 2 == 0 else -1)
-            b.put((nx, 0, az), f"note_block[instrument={inst},note={note},powered=false]")
-            b.fire[(nx, 0, az)] = fire
-            block = INST_BLOCK.get(inst, INSTR[inst]["block"])
-            b.put((nx, -1, az), block)
-            if INSTR[inst].get("falls"):
-                b.put((nx, -2, az), FLOOR)
+    cells = 1 + math.ceil(len(notes) / 2)              # first arm cell is a spacer, no notes
+    for k in range(1, cells + 1):
+        b.put((x, 0, z + k), ARM)
+        b.put((x, 1, z + k), wire((0, -1)))
+    for i, (inst, note) in enumerate(notes):
+        az = z + 2 + i // 2
+        nx = x + (1 if i % 2 == 0 else -1)
+        b.put((nx, 0, az), f"note_block[instrument={inst},note={note},powered=false]")
+        b.fire[(nx, 0, az)] = fire
+        block = INST_BLOCK.get(inst, INSTR[inst]["block"])
+        b.put((nx, -1, az), block)
+        if INSTR[inst].get("falls"):
+            b.put((nx, -2, az), FLOOR)
+    return cells
 
 
 def layout(steps, row=32, max_arm=7, start=None, button=True):
@@ -516,7 +513,7 @@ def layout(steps, row=32, max_arm=7, start=None, button=True):
         sys.exit("no notes found in the MIDI file")
     b = Build()
     b.step_of = {}                                     # note position -> step key, for note_gt
-    pitch = 2 * (max_arm + 1) + 3                      # z distance between snake rows
+    reach = 0                                          # how far the current row's arms reach toward +z
     b.put((0, 0, 0), FLOOR)
     b.put((0, 1, 0), START)
     if button:
@@ -528,16 +525,11 @@ def layout(steps, row=32, max_arm=7, start=None, button=True):
         d = tick - prev
         prev = tick
         path = None
-        if abs(x - row_x0) >= row:                     # time to turn
-            xc = x + 4 * dx
-            cells = [(x + dx * i, z, (dx, 0), (dx, 0)) for i in (1, 2, 3)]
-            cells.append((xc, z, (dx, 0), (0, 1)))
-            cells += [(xc, z + i, (0, 1), (0, 1)) for i in range(1, pitch)]
-            cells.append((xc, z + pitch, (0, 1), (-dx, 0)))
-            cells += [(xc - dx * i, z + pitch, (-dx, 0), (-dx, 0)) for i in (1, 2, 3)]
-            path = fill(cells, d)
+        if abs(x - row_x0) >= row:                     # time to turn: 3 empty blocks past the row's widest arm
+            path = fill(turn_cells(x, z, dx, 3, reach + 4)[0], d)
             if path:
-                z += pitch
+                z += reach + 4
+                reach = 0
                 dx = -dx
                 row_x0 = x
             elif abs(x - row_x0) > 4 * row:
@@ -549,7 +541,7 @@ def layout(steps, row=32, max_arm=7, start=None, button=True):
         place_path(b, path)
         cum += sum(c[4] for c in path)
         before = set(b.fire)
-        place_step(b, x, z, steps[tick], max_arm, tick, 2 * cum)
+        reach = max(reach, place_step(b, x, z, steps[tick], max_arm, tick, 2 * cum))
         for pos in set(b.fire) - before:
             b.step_of[pos] = tick
     b.end = (x, z, dx, 2 * cum)                        # last beat block and when it is powered, for the loop
@@ -597,8 +589,29 @@ def build_song(steps, hz=20, row=32, max_arm=7, loop=False):
             add_loop(b, max_arm)
         return b
     even = {g: v for g, v in rel.items() if not g % 2}
-    b = pair_layout({(PAIR_OFFSET + g) // 2: v for g, v in even.items()},
-                    {(PAIR_OFFSET + g - GADGET_GT) // 2: v for g, v in odd.items()}, row, max_arm)
+    even = {(PAIR_OFFSET + g) // 2: v for g, v in even.items()}
+    odd = {(PAIR_OFFSET + g - GADGET_GT) // 2: v for g, v in odd.items()}
+    # A row's place is fixed when it starts, but the row beside it may still be filling up. The first layout
+    # leaves room for the widest beat there; each next one uses the widths the last layout really had,
+    # until every gap is 3 empty blocks (at most 8 tries; otherwise the tightest layout that fits).
+    b, guess, best = None, {}, None
+    for _ in range(8):
+        try:
+            b = pair_layout(even, odd, row, max_arm, guess)
+        except RuntimeError:                                       # rows overlapped: the guess was too small
+            guess = {r: v + 1 for r, v in guess.items()}
+            continue
+        except SystemExit:
+            if best is None:
+                raise
+            break
+        slack = [v - b.reach.get(r, 0) for r, v in b.guessed.items()]
+        if all(g >= 0 for g in slack) and (best is None or sum(slack) < best[0]):
+            best = (sum(slack), b)
+        if best and best[0] == 0:
+            break
+        guess = {r: b.reach.get(r, 0) for r in b.guessed}
+    b = best[1]
     if loop:
         add_loop(b, max_arm)
     return b
@@ -615,23 +628,37 @@ def turn_cells(x, z, dx, s, length):
     return cells, xc
 
 
-def pair_layout(even, odd, row=32, max_arm=7):
+def pair_layout(even, odd, row=32, max_arm=7, guess=None):
     """20 Hz snake: two snakes side by side. even/odd: {redstone tick from that snake's start block: notes}.
-    The odd snake's start block is powered by the starter 11 game ticks after the button. Rows are `o` apart;
-    snake A uses rows 0, 3, 4, 7, 8..., snake B rows 1, 2, 5, 6... At each turn the snake on the outside
-    (the top row of the pair) bends around the inside one, so it may only turn once the inside one has."""
+    The odd snake's start block is powered by the starter 11 game ticks after the button. Snake A uses rows
+    0, 3, 4, 7, 8..., snake B rows 1, 2, 5, 6... (fewer turns once one has ended). At each turn the snake on the
+    outside (the top row of the pair) bends around the inside one, so it may only turn once the inside one has.
+    Every row's arms point to +z, and the next row starts 3 empty blocks past them. guess: {row: arm reach}
+    for rows still filling up when the next row starts (default: the widest beat). Sets b.guessed and b.reach."""
     b = Build()
     b.step_of = {}
-    o = max(2 * (max_arm + 1) + 3, 12)
+    guess = guess or {}
+    widest = max(1 + math.ceil(len(v) / 2) for v in [*even.values(), *odd.values()])
+    lanes = [dict(steps=even, x=0, z=0, dx=1, row=0, row_x0=0, prev=0, cum=0, lead=[], gt0=0, col={}, done=not even),
+             dict(steps=odd, x=-2, z=0, dx=1, row=1, row_x0=-2, prev=0, cum=0, lead=[], gt0=GADGET_GT, col={}, done=not odd)]
+    zr, owner, b.reach, b.guessed = {0: 0}, {0: 0, 1: 1}, {}, {}
+
+    def reach(r):                                              # how far row r's arms reach, exact once it is finished
+        lane = lanes[owner[r]]
+        if lane["done"] or lane["row"] != r:
+            return b.reach.get(r, 0)
+        b.guessed[r] = guess.get(r, widest)
+        return b.guessed[r]
+
     b.put((0, 0, 0), FLOOR)
     b.put((0, 1, 0), START)
     b.put((0, 2, 0), "stone_button[face=floor,facing=east,powered=false]")
     gadget(b, 0, 0, flip=True)                                     # powers (-2, 1, 6)
     b.put((-2, 0, 6), FLOOR)
     b.put((-2, 1, 6), START)
-    lead = [(-2, z, (0, 1), (0, 1)) for z in range(7, o)] + [(-2, o, (0, 1), (1, 0))]
-    lanes = [dict(steps=even, x=0, z=0, dx=1, row=0, row_x0=0, prev=0, cum=0, lead=[], gt0=0, col={}, done=not even),
-             dict(steps=odd, x=-2, z=o, dx=1, row=1, row_x0=-2, prev=0, cum=0, lead=lead, gt0=GADGET_GT, col={}, done=not odd)]
+    zr[1] = max(reach(0) + 4, 7)                                   # clear of the starter
+    lanes[1]["z"] = zr[1]
+    lanes[1]["lead"] = [(-2, z, (0, 1), (0, 1)) for z in range(7, zr[1])] + [(-2, zr[1], (0, 1), (1, 0))]
     events = sorted((L["gt0"] + 2 * t, i, t) for i, L in enumerate(lanes) for t in L["steps"])
     left = [len(L["steps"]) for L in lanes]
     for _, i, tick in events:
@@ -659,13 +686,15 @@ def pair_layout(even, odd, row=32, max_arm=7):
                 lim, rows = M["front"] + 3 * dx, 2                 # go around where the inside snake ended
             wait = outer and not M["done"] and M["row"] // 2 <= k
             if not wait:
+                nr = L["row"] + rows
+                zn = zr[nr - 1] + reach(nr - 1) + 4
                 s_ = 3 if lim is None else max(3, dx * (lim - x) - 1)
-                cells, xc = turn_cells(x, z, dx, s_, rows * o)
+                cells, xc = turn_cells(x, z, dx, s_, zn - z)
                 path = fill(cells, d)
                 if path:
                     L["col"][k] = xc
-                    L["row"] += rows
-                    z = L["row"] * o
+                    L["row"], zr[nr], owner[nr] = nr, zn, i
+                    z = zn
                     x = xc - 4 * dx
                     dx = -dx
                     L["row_x0"] = x
@@ -679,7 +708,8 @@ def pair_layout(even, odd, row=32, max_arm=7):
         place_path(b, path)
         L["cum"] += sum(c[4] for c in path)
         before = set(b.fire)
-        place_step(b, x, z, L["steps"][tick], max_arm, tick, L["gt0"] + 2 * L["cum"])
+        arm = place_step(b, x, z, L["steps"][tick], max_arm, tick, L["gt0"] + 2 * L["cum"])
+        b.reach[L["row"]] = max(b.reach.get(L["row"], 0), arm)
         for pos in set(b.fire) - before:
             b.step_of[pos] = (i, tick)
         L["x"], L["z"], L["dx"], L["front"] = x, z, dx, x + dx
@@ -1069,7 +1099,7 @@ def main(argv=None):
     p.add_argument("--row", type=int, default=32, help="blocks before the snake turns")
     p.add_argument("--layout", choices=("track", "snake"), default="track",
                    help="track: straight out-and-back lanes beside a minecart ride (default); snake: compact, button only")
-    p.add_argument("--max-arm", type=int, default=None, help="arm length (snake default 7: 28 notes per beat; track default 4: 8 per lane)")
+    p.add_argument("--max-arm", type=int, default=None, help="arm length (snake default 7: 14 notes per beat; track default 4: 8 per lane)")
     p.add_argument("--floor-block", help="block under the redstone (default smooth_stone)")
     p.add_argument("--beat-block", help="beat and start blocks (default white_concrete)")
     p.add_argument("--arm-block", help="arm blocks beside the note blocks (default light_gray_concrete)")
@@ -1122,7 +1152,7 @@ def main(argv=None):
         kept = f"keeping {a.keep[0]:g} to {a.keep[1]:g} s" if a.keep else "keeping all"
         rep["cut"] = kept + (f", {len(a.cut)} section{'s' if len(a.cut) > 1 else ''} removed" if a.cut else "")
     if a.layout == "snake":
-        dropped = budget(steps, 4 * a.max_arm)
+        dropped = budget(steps, 2 * a.max_arm)
         if dropped:
             rep["dropped (beat full)"] = dropped
         b = build_song(steps, a.hz, a.row, a.max_arm, a.loop)

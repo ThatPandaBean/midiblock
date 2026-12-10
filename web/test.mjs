@@ -42,7 +42,7 @@ for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop in 
         if lay == 'track':
             b = m.build_track(steps, hz, arm)
         else:
-            dropped = m.budget(steps, 4 * arm)
+            dropped = m.budget(steps, 2 * arm)
             if dropped: rep['dropped (beat full)'] = dropped
             b = m.build_song(steps, hz, row, arm, loop)
         f = os.path.join(tmp, 'o.schem'); m.write_schem(b, f)
@@ -113,7 +113,7 @@ for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, b
     let b;
     if (lay === 'track') b = M.buildTrack(steps, hz, arm);
     else {
-      const dropped = M.budget(steps, 4 * arm);
+      const dropped = M.budget(steps, 2 * arm);
       if (dropped) rep['dropped (beat full)'] = dropped;
       b = M.buildSong(steps, hz, row, arm, loop);
     }

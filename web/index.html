@@ -603,7 +603,7 @@ function showLayout() {
     : 'Compact snake you stand next to; press the button. Sound comes from wherever the snake is playing.';
   $('armhelp').textContent = track
     ? 'Notes per lane per beat is 2 x arm length; bigger chords spill into another lane. Shorter arms keep lanes closer to the rail.'
-    : 'Row length is blocks before the snake turns. One beat holds 4 notes per arm block.';
+    : 'Row length is blocks before the snake turns. One beat holds 2 notes per arm block.';
 }
 $('layout').onchange = () => {
   $('arm').value = $('layout').value === 'track' ? 4 : 7;
@@ -676,7 +676,7 @@ function rebuild() {
     const isTrack = $('layout').value === 'track';
     let dropped = 0, build;
     if (isTrack) build = M.buildTrack(steps, hz, arm);          // big chords spill into more lanes, nothing is dropped
-    else { dropped = M.budget(steps, 4 * arm); build = M.buildSong(steps, hz, +$('row').value, arm, $('loop').checked); }
+    else { dropped = M.budget(steps, 2 * arm); build = M.buildSong(steps, hz, +$('row').value, arm, $('loop').checked); }
     const nbt = M.nbt(build);
     const byTime = new Map();                          // song game tick -> note blocks playing then
     for (const [k, gt] of build.noteGt) {

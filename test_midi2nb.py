@@ -163,7 +163,7 @@ if __name__ == "__main__":
             steps, rep = m.read_notes(mid, {}, hz=hz, sustain=sustain)
             assert rep["octave-shifted"] >= 2 and rep["swapped instrument"] >= 1, rep
             assert (rep["sustain repeats"] >= 8) == bool(sustain), rep
-            m.budget(steps, 28)
+            m.budget(steps, 14)
             b = m.build_song(steps, hz, row=32, max_arm=7)
             n = run_checks(b, steps)
             out = Path(tmp, "t.schem")
@@ -181,7 +181,7 @@ if __name__ == "__main__":
         for hz, row in ((20, 32), (10, 20)):
             m.set_blocks("glass", None, None, {"snare": "gravel", "hat": "red_stained_glass"})
             steps, rep = m.read_notes(mid, {}, hz=hz, sustain=0.5)
-            m.budget(steps, 28)
+            m.budget(steps, 14)
             b = m.build_song(steps, hz, row=row, max_arm=7, loop=True)
             run_checks(b, steps)
             span = max(b.fire.values()) - min(b.fire.values())
