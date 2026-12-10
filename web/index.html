@@ -46,6 +46,16 @@
   /* settings: name and value on one line, the control full width underneath */
   #side { overflow-x: hidden }
   #side > * { flex-shrink: 0 }
+  /* scrollbars: thin and dark, pink while you use them */
+  * { scrollbar-width: thin; scrollbar-color: #3a3a42 transparent }
+  *:hover { scrollbar-color: #4a4a54 transparent }
+  ::-webkit-scrollbar { width: 10px; height: 10px }
+  ::-webkit-scrollbar-track { background: transparent }
+  ::-webkit-scrollbar-thumb { background: #3a3a42; border-radius: 999px; border: 3px solid #121214 }
+  ::-webkit-scrollbar-thumb:hover { background: #e6739f }
+  ::-webkit-scrollbar-thumb:active { background: #f08ab0 }
+  ::-webkit-scrollbar-button { display: none; height: 0 }
+  ::-webkit-scrollbar-corner { background: transparent }
   .body > label:has(> input[type=range]), .body > label:has(> select) { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 8px; white-space: normal }
   .body > label:has(> input[type=range]) > input, .body > label:has(> select) > select, .body > label > .bp { grid-column: 1 / -1; grid-row: 2; width: 100% }
   label output { min-width: 2.5em; padding: 1px 9px; border-radius: 999px; background: #2a2a31; color: #f4a6c3; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums }
