@@ -707,7 +707,7 @@ function rebuild() {
     const twoSnakes = [...build.blocks.values()].some(s => s.startsWith('sticky_piston'));
     const lines = [`${rep.notes || 0} notes, ${build.fire.size} note blocks, ${((ticks.at(-1) - ticks[0]) / hz).toFixed(1)} s long`,
       `Busiest beat: ${steps.get(busiest).size} notes at ${(busiest / hz).toFixed(2)} s`,
-      build.track ? `Minecart track: ${build.track.L} blocks each way, ${build.track.lanes} lane${build.track.lanes > 1 ? 's' : ''} (${build.track.even} on even ticks, ${build.track.odd} on odd ticks).`
+      build.track ? `Minecart track: ${build.track.L} blocks each way, ${build.track.lanes} lane${build.track.lanes > 1 ? 's' : ''} (${build.track.even} on even ticks, ${build.track.odd} on odd ticks) on ${build.track.levels} level${build.track.levels > 1 ? 's' : ''}, up to ${build.track.far} blocks from the rail.`
         : twoSnakes ? 'Two snakes (20 Hz): the button starts both.' : 'One snake.'];
     if (build.loopPeriod) {
       const fires = [...build.fire.values()], gap = (build.loopPeriod + Math.min(...fires) - Math.max(...fires)) / 20;
@@ -1067,7 +1067,7 @@ function play() {
     let i = -1;
     while (i + 1 < cells.length && cells[i + 1][0] <= now) i++;
     if (result.build.track) {                         // track: show the cart and keep it in view
-      const [cxp, side] = M.cartPos(Math.floor(now + M.TRACK_OFFSET), result.build.track.L);
+      const [cxp, side] = M.cartPos(Math.floor(now + result.build.track.offset), result.build.track.L);
       const spotNow = Math.round(cxp * 2) + ':' + side;
       if (i !== playStep || spotNow !== audio.cartSpot) { playStep = i; audio.cartSpot = spotNow; audio.cart = [cxp, side]; follow([[cxp - 0.5, side - 0.5]]); draw(); }
     } else if (i !== playStep) { playStep = i; if (i >= 0 && cells[i][0] % 2 === 0) follow(cells[i][1]); draw(); }   // odd ticks are the second snake: following both would ping-pong

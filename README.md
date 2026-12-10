@@ -11,7 +11,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 - Drop in an audio or video file (mp3, wav, mp4, webm and more). Spotify's Basic Pitch model detects the notes as one piano part.
 
 **Pick a layout**
-- **Minecart track** (default): sit in the cart, press the button, and ride beside the notes as they play, out and back. Fast parts are spread over lanes side by side.
+- **Minecart track** (default): sit in the cart, press the button, and ride beside the notes as they play, out and back. Fast parts are spread over more lanes, stacked upward in levels of 2 like shelves (4 blocks apart), so every note stays close to the rail.
 - **Snake**: a compact build you stand next to and start with a button. At 20 Hz its two parts (even and odd game ticks) run side by side, turning together. Rows are packed with 3 empty blocks between them; one beat holds 2 notes per arm block (14 by default). Add a loop lever and the song repeats until you turn it off.
 
 **Shape the song**
@@ -24,7 +24,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 **Pick the blocks**
 - Swap the floor, beat and arm blocks (smooth stone, white and light gray concrete by default) for cheaper or nicer ones: cobblestone, stone bricks, deepslate, quartz, any concrete color and more. The floor can also be glass or stained glass.
 - Pick the block under each instrument from the ones that give the same sound: any planks for bass, sand, gravel or concrete powder for snare, glass for hat, any wool for guitar, cut or chiseled copper for trumpets, and more.
-- On the track, lanes are packed with 3 empty blocks between a lane's outermost note block and the next lane, and one redstone block powers every 17 rails.
+- On the track, lanes on a level are packed with 3 empty blocks between a lane's outermost note block and the next lane, and one redstone block powers every 17 rails.
 
 **Check it**
 - A top-down map of the build. Hover a block to see what it is and when it plays.

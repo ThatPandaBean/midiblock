@@ -367,11 +367,11 @@ function fill(cells, d) {
   return cells.map((c, i) => [...c, delays.get(i) || 0]);
 }
 
-function placePath(b, cells) {
+function placePath(b, cells, y = 0) {
   for (const [x, z, din, dout, delay] of cells) {
-    b.put(x, 0, z, FLOOR);
-    if (delay) b.put(x, 1, z, `repeater[delay=${delay},facing=${dirName([-dout[0], -dout[1]])},locked=false,powered=false]`);
-    else b.put(x, 1, z, wire([-din[0], -din[1]], dout));
+    b.put(x, y, z, FLOOR);
+    if (delay) b.put(x, y + 1, z, `repeater[delay=${delay},facing=${dirName([-dout[0], -dout[1]])},locked=false,powered=false]`);
+    else b.put(x, y + 1, z, wire([-din[0], -din[1]], dout));
   }
 }
 
@@ -622,22 +622,74 @@ function cartPos(tau, L) {
   return [L + 1.7652 - 0.4 * (tau - tBack), 1];
 }
 
-function placeArmStep(b, x, z, notes, side, fire, tick) {
-  b.put(x, 0, z, FLOOR);
-  b.put(x, 1, z, STEP);
+function placeArmStep(b, x, z, notes, side, fire, tick, y = 0) {
+  b.put(x, y, z, FLOOR);
+  b.put(x, y + 1, z, STEP);
   notes = [...notes].sort(noteOrder);
   for (let k = 1; k < 2 + Math.ceil(notes.length / 2); k++) {
-    b.put(x, 0, z + side * k, ARM);
-    b.put(x, 1, z + side * k, wire([0, -side]));
+    b.put(x, y, z + side * k, ARM);
+    b.put(x, y + 1, z + side * k, wire([0, -side]));
   }
   notes.forEach(([inst, note], i) => {
     const az = z + side * (2 + Math.floor(i / 2)), nx = x + (i % 2 === 0 ? 1 : -1);
-    b.put(nx, 0, az, `note_block[instrument=${inst},note=${note},powered=false]`);
-    b.fire.set(nx + ',0,' + az, fire);
-    b.stepOf.set(nx + ',0,' + az, tick);
-    b.put(nx, -1, az, INST_BLOCK[inst] || INSTR[inst].block);
-    if (INSTR[inst].falls) b.put(nx, -2, az, FLOOR);
+    b.put(nx, y, az, `note_block[instrument=${inst},note=${note},powered=false]`);
+    b.fire.set(nx + ',' + y + ',' + az, fire);
+    b.stepOf.set(nx + ',' + y + ',' + az, tick);
+    b.put(nx, y - 1, az, INST_BLOCK[inst] || INSTR[inst].block);
+    if (INSTR[inst].falls) b.put(nx, y - 2, az, FLOOR);
   });
+}
+
+const LEVEL = 4, PER_LEVEL = 2;                          // track: blocks between stacked levels, lanes per level
+
+// where a feeder runs (same as ../midi2nb.py stack_points): level t runs -z to zfar in column ca (t even) or
+// +z back to z=-2 in column cb (t odd); between levels a dust staircase, then 2 blocks over to the other column
+function stackPoints(start, levels, ca, cb, zfar) {
+  const pts = [start];
+  let [, y, z] = start;
+  for (let t = 0; t < levels; t++) {
+    const [col, other] = t % 2 === 0 ? [ca, cb] : [cb, ca], dz = t % 2 === 0 ? -1 : 1, end = t % 2 === 0 ? zfar : -2;
+    while (z !== end) { z += dz; pts.push([col, y, z]); }
+    if (t === levels - 1) break;
+    for (let i = 0; i < LEVEL; i++) { y++; z += dz; pts.push([col, y, z]); }
+    const s = other > col ? 1 : -1;
+    for (const i of [1, 2]) pts.push([col + s * i, y, z]);
+  }
+  return pts;
+}
+
+// dust with connections [[dx, dz], 'side' | 'up'], one connection draws as a straight line through
+function wire3(conns) {
+  const sides = new Map(conns.map(([d, v]) => [dirName(d), v]));
+  if (sides.size === 1) { const d = conns[0][0], o = dirName([-d[0], -d[1]]); if (!sides.has(o)) sides.set(o, 'side'); }
+  return 'redstone_wire[' + ['east', 'north', 'south', 'west'].map(n => `${n}=${sides.get(n) || 'none'}`).join(',') + ',power=0]';
+}
+
+// dust along 3D pts (may climb), a 1-tick repeater whenever the signal would fade (flat straight non-tap cells only);
+// taps: Map('x,y,z' -> side the lane leaves by); returns Map(tap -> redstone ticks after the source is powered)
+function placeStackFeeder(b, pts, din, taps) {
+  const n = pts.length, key = p => p.join(',');
+  const d = pts.map((p, i) => i < n - 1 ? [pts[i + 1][0] - p[0], pts[i + 1][2] - p[2]] : null);
+  const dirin = [din, ...d.slice(0, -1)], same = (u, v) => u && v && u[0] === v[0] && u[1] === v[1];
+  const ok = pts.map((p, i) => 0 < i && i < n - 1 && pts[i - 1][1] === p[1] && p[1] === pts[i + 1][1] && same(dirin[i], d[i]) && !taps.has(key(p)));
+  const nxt = new Array(n).fill(n);
+  for (let i = n - 1, j = n; i >= 0; i--) { nxt[i] = j; if (ok[i]) j = i; }
+  let run = 0, delay = 0;
+  const out = new Map();
+  pts.forEach(([x, y, z], i) => {
+    b.put(x, y - 1, z, FLOOR);
+    if (ok[i] && run + nxt[i] - i >= 15) {
+      b.put(x, y, z, `repeater[delay=1,facing=${dirName([-d[i][0], -d[i][1]])},locked=false,powered=false]`);
+      run = 0; delay++;
+      return;
+    }
+    if (++run > 15) throw new Error('layout bug: a feeder fades out');
+    const conns = [[[-dirin[i][0], -dirin[i][1]], 'side']];
+    if (d[i]) conns.push([d[i], pts[i + 1][1] > y ? 'up' : 'side']);
+    if (taps.has(key([x, y, z]))) { conns.push([taps.get(key([x, y, z])), 'side']); out.set(key([x, y, z]), delay); }
+    b.put(x, y, z, wire3(conns));
+  });
+  return out;
 }
 
 function fillFrom(cells, d) {                           // fill(), but the first cell must be a repeater
@@ -649,46 +701,36 @@ function fillFrom(cells, d) {                           // fill(), but the first
   return null;
 }
 
-// dust from a powered block, a 1-tick repeater whenever the signal would fade (never on a tap or corner);
-// returns Map(tap key -> redstone ticks after the source is powered)
-function placeFeeder(b, cells, taps) {
-  let run = 0, delay = 0;
-  const out = new Map();
-  cells.forEach(([x, z, din, dout], i) => {
-    const straight = din[0] === dout[0] && din[1] === dout[1], key = x + ',' + z;
-    b.put(x, 0, z, FLOOR);
-    if (straight && run >= 13 && !taps.has(key)) {
-      b.put(x, 1, z, `repeater[delay=1,facing=${dirName([-dout[0], -dout[1]])},locked=false,powered=false]`);
-      run = 0; delay++;
-      return;
-    }
-    run++;
-    const sides = [[-din[0], -din[1]]];
-    if (i < cells.length - 1) sides.push(dout);
-    if (taps.has(key)) { sides.push(taps.get(key)); out.set(key, delay); }
-    b.put(x, 1, z, wire(...sides));
-  });
-  return out;
-}
-
+// lanes on high levels have long feeders: if one can't reach its first beat in time, the first note plays 0.2 s
+// later and the build is tried again (b.track.offset: game ticks from the button to the first note)
 function buildTrack(steps, hz = 20, maxArm = 4) {
   if (!steps.size) throw new Error('no notes found in the MIDI file.');
+  for (let offset = TRACK_OFFSET; offset < TRACK_OFFSET + 200; offset += 4) {
+    try { return trackAt(steps, hz, maxArm, offset); } catch (e) { if (!String(e.message).startsWith('layout bug')) throw e; }
+  }
+  throw new Error("layout bug: the track's feeders could not reach the first notes.");
+}
+
+function trackAt(steps, hz, maxArm, offset) {
   const t0 = Math.min(...steps.keys()), scale = 20 / hz, cap = 2 * maxArm;
   const beats = [];
   for (const t of [...steps.keys()].sort((a, c) => a - c)) {
-    const tau = TRACK_OFFSET + (t - t0) * scale, notes = notesOf(steps.get(t)).sort(noteOrder);
+    const tau = offset + (t - t0) * scale, notes = notesOf(steps.get(t)).sort(noteOrder);
     for (let i = 0; i < notes.length; i += cap) beats.push([tau, tau % 2, notes.slice(i, i + cap)]);
   }
   const last = beats.at(-1)[0];
   let L = Math.max(8, Math.ceil((0.4 * last - 2.1652) / 2) + 2);
   L += L % 2;
   const sp = maxArm + 5, turnX = k => L + 3 + 2 * k;        // widest lane pitch while dealing out beats
-  let Z = Array.from({ length: TRACK_MAX_LANES }, (_, k) => 3 + k * sp), ZB = [...Z];   // |z| of each lane going out / coming back
-  const zl = k => Z[k];
+  // lanes stack in levels of PER_LEVEL: even lanes fill the lowest levels, odd lanes the ones above them.
+  // Z[k] / ZB[k]: |z| of lane k's line going out / coming back on its own level (null while dealing: widest pitch)
+  let dealE = null, Z = null, ZB = null;
+  const slot = k => (dealE === null || k < dealE ? k : k - dealE) % PER_LEVEL;
+  const zl = k => Z === null ? 3 + slot(k) * sp : Z[k];
   const spot = tau => { const [x, side] = cartPos(tau, L); return [Math.min(Math.max(Math.trunc(x), 1), L - 1), side]; };
   const range = (a, b2, st) => { const r = []; for (let v = a; st > 0 ? v < b2 : v > b2; v += st) r.push(v); return r; };
   const path = (lane, k, x, side) => {
-    const z = zl(k), zb = ZB[k], lx = lane.x, ls = lane.side;
+    const z = zl(k), zb = Z === null ? z : ZB[k], lx = lane.x, ls = lane.side;
     if (ls === side) {
       if (side < 0) return x - lx < 3 ? null : range(lx + 1, x, 1).map(xx => [xx, -z, [1, 0], [1, 0]]);
       return lx - x < 3 ? null : range(lx - 1, x, -1).map(xx => [xx, zb, [-1, 0], [-1, 0]]);
@@ -718,7 +760,7 @@ function buildTrack(steps, hz = 20, maxArm = 4) {
       }
       if (chosen === null) {
         if (lanes[0].length + group.length + (parity ? 0 : lanes[1].length) >= TRACK_MAX_LANES)
-          throw new Error(`the song needs more than ${TRACK_MAX_LANES} lanes around ${((tau - TRACK_OFFSET) / 20).toFixed(2)} s; thin out the notes or use the snake layout.`);
+          throw new Error(`the song needs more than ${TRACK_MAX_LANES} lanes around ${((tau - offset) / 20).toFixed(2)} s; thin out the notes or use the snake layout.`);
         group.push({ beats: [] });
         chosen = group.length - 1;
       }
@@ -726,8 +768,10 @@ function buildTrack(steps, hz = 20, maxArm = 4) {
       lane.beats.push([tau, x, side, notes]);
       Object.assign(lane, { tau, x, side });
     }
+    dealE = lanes[0].length;
   }
-  const E = lanes[0].length;
+  const E = lanes[0].length, je = Math.ceil(E / PER_LEVEL);  // je: first level of the odd lanes
+  const level = k => k < E ? Math.floor(k / PER_LEVEL) : je + Math.floor((k - E) / PER_LEVEL);
   const construct = () => {
   const b = new Build();
   b.put(0, 0, 0, FLOOR);                               // under the start block; the rest of the middle row stays empty
@@ -748,53 +792,64 @@ function buildTrack(steps, hz = 20, maxArm = 4) {
   b.put(L + 1, 0, 1, FLOOR); b.put(L + 1, 1, 1, 'rail[shape=north_west,waterlogged=false]');
   b.put(-1, 0, 0, FLOOR); b.put(-1, 1, 0, 'repeater[delay=1,facing=east,locked=false,powered=false]');
   b.put(-2, 0, 0, FLOOR); b.put(-2, 1, 0, START);
-  const arrive = new Map();
+  // feeders: one per parity, climbing a staircase to each of its levels; a lane starts one block +x of its tap
+  const arrive = new Map(), x0 = new Map();
+  const stack = (ks, start, din, ca, cb, prefix = []) => {
+    const levels = [...new Set(ks.map(level))].sort((p, q) => p - q), zfar = -Math.max(...ks.map(zl)) - 1;
+    const pts = [...prefix, ...stackPoints(start, levels.length, ca, cb, zfar)];
+    const col = k => (level(k) - levels[0]) % 2 === 0 ? ca : cb, ytap = k => start[1] + LEVEL * (level(k) - levels[0]);
+    const taps = new Map(ks.map(k => [[col(k), ytap(k), -zl(k)].join(','), [1, 0]]));
+    const got = placeStackFeeder(b, pts, din, taps);
+    for (const k of ks) { arrive.set(k, got.get([col(k), ytap(k), -zl(k)].join(','))); x0.set(k, col(k) + 1); }
+  };
   if (E) {
-    const fcells = range(1, zl(E - 1) + 1, 1).map(zz => [-2, -zz, [0, -1], [0, -1]]);
-    const taps = new Map(); for (let k = 0; k < E; k++) taps.set(-2 + ',' + -zl(k), [1, 0]);
-    const got = placeFeeder(b, fcells, taps);
-    for (let k = 0; k < E; k++) arrive.set(k, 1 + got.get(-2 + ',' + -zl(k)));
+    stack(range(0, E, 1), [-2, 1, -1], [0, -1], -2, -4);
+    for (let k = 0; k < E; k++) arrive.set(k, arrive.get(k) + 1);   // G is powered one redstone tick after the button
   }
   if (lanes[1].length) {
-    gadget(b, -2, 0, true);
-    const ox = -4, oz = 6;
-    b.put(ox, 0, oz, FLOOR); b.put(ox, 1, oz, START);
-    const far = zl(E + lanes[1].length - 1);
-    const fcells = [[ox, oz + 1, [0, 1], [-1, 0]], [ox - 1, oz + 1, [-1, 0], [-1, 0]], [ox - 2, oz + 1, [-1, 0], [0, -1]]];
-    for (const zz of range(oz, -far - 1, -1)) fcells.push([ox - 2, zz, [0, -1], [0, -1]]);
-    const taps = new Map(); for (let j = 0; j < lanes[1].length; j++) taps.set((ox - 2) + ',' + -zl(E + j), [1, 0]);
-    const got = placeFeeder(b, fcells, taps);
-    for (let j = 0; j < lanes[1].length; j++) arrive.set(E + j, got.get((ox - 2) + ',' + -zl(E + j)));
+    gadget(b, -2, 0, true);                                  // odd lanes start 11 game ticks after G
+    b.put(-4, 0, 6, FLOOR); b.put(-4, 1, 6, START);          // the gadget powers this block
+    const yo = 1 + LEVEL * je, prefix = [[-4, 1, 7], [-5, 1, 7], [-6, 1, 7]];   // climb to the odd lanes' first level
+    let y = 1, z = 7;
+    while (y < yo) {
+      const steps = Math.min(LEVEL, yo - y);                  // LEVEL steps up, then a landing for a repeater
+      for (let i = 0; i < steps; i++) { y++; z++; prefix.push([-6, y, z]); }
+      if (y < yo) for (let i = 0; i < 3; i++) { z++; prefix.push([-6, y, z]); }
+    }
+    prefix.push([-7, yo, z]);
+    stack(range(E, E + lanes[1].length, 1), [-8, yo, z], [0, 1], -8, -6, prefix);
   }
   for (const parity of [0, 1]) {
     lanes[parity].forEach((lane, j) => {
-      const k = j + (parity ? E : 0), z = zl(k);
-      const startGt = parity ? 2 + GADGET_GT + 2 * arrive.get(k) : 2 * arrive.get(k), x0 = parity ? -5 : -1;
-      let prev = { x: x0 - 1, side: -1, tau: startGt }, first = true, cum = startGt;
+      const k = j + (parity ? E : 0), z = zl(k), y = LEVEL * level(k);
+      const startGt = (parity ? 2 + GADGET_GT : 0) + 2 * arrive.get(k), xs = x0.get(k);
+      let prev = { x: xs - 1, side: -1, tau: startGt }, first = true, cum = startGt;
       for (const [tau, x, side, notes] of lane.beats) {
-        const cells = path(first ? { x: x0 - 1, side: -1 } : prev, k, x, side);
+        const cells = path(first ? { x: xs - 1, side: -1 } : prev, k, x, side);
         const filled = cells ? (first ? fillFrom(cells, Math.floor((tau - startGt) / 2)) : fill(cells, Math.floor((tau - prev.tau) / 2))) : null;
         if (filled === null) throw new Error(`layout bug: lane ${k} cannot reach the beat at tick ${tau}`);
-        placePath(b, filled);
+        placePath(b, filled, y);
         for (const c of filled) cum += 2 * c[4];
         const before = new Set(b.fire.keys());
-        placeArmStep(b, x, side < 0 ? -z : ZB[k], notes, side, cum, tau);
-        for (const pos of b.fire.keys()) if (!before.has(pos)) b.noteGt.set(pos, tau - TRACK_OFFSET);
+        placeArmStep(b, x, side < 0 ? -z : ZB[k], notes, side, cum, tau, y);
+        for (const pos of b.fire.keys()) if (!before.has(pos)) b.noteGt.set(pos, tau - offset);
         prev = { x, side, tau }; first = false;
       }
     });
   }
-  b.track = { L, lanes: E + lanes[1].length, even: E, odd: lanes[1].length, far: null };
+  b.track = { L, lanes: E + lanes[1].length, even: E, odd: lanes[1].length, far: null, offset, levels: level(E + lanes[1].length - 1) + 1 };
   return b;
   };
-  // pack the lanes on each side: 3 empty blocks between a lane's outermost note block (or its line) and the next lane
+  // pack the lanes of each level on each side: 3 empty blocks between a lane's outermost note block (or its line)
+  // and the next lane's line on the same level
   const pack = side => {
     const tips = [...lanes[0], ...lanes[1]].map(lane => Math.max(0, ...lane.beats.filter(bt => bt[2] === side).map(bt => 1 + Math.ceil(bt[3].length / 2))));
-    const out = [3];
-    for (const tip of tips.slice(0, -1)) out.push(out.at(-1) + tip + 4);
-    return [out, out.at(-1) + tips.at(-1)];
+    const out = [];
+    let far = 0;
+    tips.forEach((tip, k) => { out.push(k === 0 || level(k) !== level(k - 1) ? 3 : out.at(-1) + tips[k - 1] + 4); far = Math.max(far, out.at(-1) + tip); });
+    return [out, far];
   };
-  const [[po, farO], [pb, farB]] = [pack(-1), pack(1)], wide = [...Z];
+  const [[po, farO], [pb, farB]] = [pack(-1), pack(1)], wide = Array.from({ length: TRACK_MAX_LANES }, (_, k) => 3 + slot(k) * sp);
   Z = [...po, ...wide.slice(po.length)]; ZB = [...pb, ...wide.slice(pb.length)];
   try {
     const b = construct();
@@ -804,7 +859,7 @@ function buildTrack(steps, hz = 20, maxArm = 4) {
     if (!String(e.message).startsWith('layout bug')) throw e;
     Z = wide; ZB = [...wide];
     const b = construct();
-    b.track.far = Z[b.track.lanes - 1] + 1 + maxArm;
+    b.track.far = Math.max(...Z.slice(0, b.track.lanes)) + 1 + maxArm;
     return b;
   }
 }

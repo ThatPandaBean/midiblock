@@ -118,7 +118,14 @@ def run_checks(b, steps):
                 n = bl.get((x + dx, y, z + dz), "")
                 if n.startswith("redstone_wire"):
                     assert f"{name}=side" in s, f"stray dust contact at {(x, y, z)}"
-    # 4. nothing falls: blocks under every sand, gravel or concrete powder block
+    # 4. dust one block up and over from other dust connects to it (if nothing sits on the lower one), so every
+    #    such pair must be a staircase on purpose: the lower dust says 'up' toward it, and the reverse
+    for (x, y, z), s in bl.items():
+        if s.startswith("redstone_wire"):
+            for (dx, dz), name in m.DIRS.items():
+                step = bl.get((x + dx, y + 1, z + dz), "").startswith("redstone_wire") and (x, y + 1, z) not in bl
+                assert step == (f"{name}=up" in s), f"dust step at {(x, y, z)} toward {name}"
+    # 5. nothing falls: blocks under every sand, gravel or concrete powder block
     for (x, y, z), s in bl.items():
         if s in m.DATA["instrument_blocks"]["snare"]:
             assert (x, y - 1, z) in bl
@@ -202,7 +209,8 @@ if __name__ == "__main__":
             assert far <= 3.1, far
             assert all((z > 0) == (m.cart_pos(f, L)[1] > 0) for (x, y, z), f in b.fire.items())
             assert any(s.startswith("sticky_piston") for s in b.blocks.values()) == (b.track["odd"] > 0)
-            print(f"ok track {hz} Hz: {len(b.fire)} note blocks, {b.track['lanes']} lanes, ride {L} blocks each way, "
+            assert b.track["levels"] == -(-b.track["even"] // 2) + -(-b.track["odd"] // 2) and b.track["far"] <= 20, b.track
+            print(f"ok track {hz} Hz: {len(b.fire)} note blocks, {b.track['lanes']} lanes on {b.track['levels']} levels, ride {L} blocks each way, "
                   f"notes within {far:.1f} blocks of the cart")
         # audio detection (needs ffmpeg and onnxruntime; downloads the model once): a C major scale as a WAV
         import importlib.util, shutil, math, struct, wave
