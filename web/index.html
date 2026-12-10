@@ -49,6 +49,7 @@
   .body > label:has(> input[type=range]) > input, .body > label:has(> select) > select, .body > label > .bp { grid-column: 1 / -1; grid-row: 2; width: 100% }
   label output { min-width: 2.5em; padding: 1px 9px; border-radius: 999px; background: #2a2a31; color: #f4a6c3; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums }
   small { color: #999 }
+  small a { color: #e6739f }
   .row { display: flex; gap: 8px }
   .row > * { flex: 1; min-width: 0 }
   #report { font-size: 12px; color: #bbb; line-height: 1.5 }
@@ -151,9 +152,7 @@
     <label>Beat blocks <select id="blkbeat"></select></label>
     <label>Arm blocks <select id="blkarm"></select></label>
     <small>Floor goes under all the redstone, so it's most of the build: cobblestone is the cheapest in survival. Beat blocks also make the start blocks. Instrument blocks under the note blocks can't change, since they set the sound.</small>
-    <div class="row"><button id="texbtn" type="button">Use my Minecraft textures</button><button id="texforget" type="button" hidden>Use colors</button></div>
-    <input id="jarfile" type="file" accept=".jar,.zip" hidden>
-    <small>Pick your game file (.minecraft/versions/26.3/26.3.jar) to see the real block textures here. It's read on your device and not uploaded; only the 32 small textures are kept in this browser.</small>
+    <small>Block textures load from the <a href="https://minecraft.wiki" target="_blank" rel="noopener">Minecraft Wiki</a>.</small>
   </div></details>
 
   <details class="group" id="g-inst"><summary>Instruments</summary><div class="body">
@@ -187,7 +186,7 @@
     <details><summary>Does the preview sound like Minecraft?</summary>
       <p>No. It uses simple browser tones so you can check timing and pitch. The game's own sounds can't be copied onto a website.</p></details>
     <details><summary>Is my file uploaded?</summary>
-      <p>No. Everything runs in this page on your device. Detecting notes from audio downloads Spotify's Basic Pitch model and TensorFlow.js from jsDelivr the first time; your audio is not sent anywhere.</p></details>
+      <p>No. Everything runs in this page on your device. Detecting notes from audio downloads Spotify's Basic Pitch model and TensorFlow.js from jsDelivr the first time; your audio is not sent anywhere. The block pictures load from the Minecraft Wiki, which can see normal connection details such as your IP address.</p></details>
     <details><summary>How good is note detection?</summary>
       <p>It uses Basic Pitch (Apache 2.0 license), which guesses the notes in a recording. It does well on one clear instrument or voice and badly on full mixes, and it can't tell instruments apart, so everything becomes one piano part. Check the result with the preview and untick or change what sounds wrong.</p></details>
     <details><summary>Why is piano called harp?</summary>
@@ -378,15 +377,46 @@ const BLOCK_COLORS = {
   blue_concrete: '#2d2f8f', purple_concrete: '#64209c', magenta_concrete: '#a9309f', pink_concrete: '#d6658f',
   white_terracotta: '#d2b2a1', terracotta: '#985e44',
 };
-// texture file for each block's top face; the real images are only read from the visitor's own game file
-const BLOCK_TEX = { sandstone: 'sandstone_top', quartz_block: 'quartz_block_top' };
-const TEX_KEY = 'midiblock-textures';
-let blockTex = {};
-try { blockTex = JSON.parse(localStorage.getItem(TEX_KEY) || '{}'); } catch { blockTex = {}; }
-const texCss = name => (blockTex[name] ? `url(${blockTex[name]})` : 'none');
+// each block's top texture on the Minecraft Wiki (checked pixel-identical to Minecraft 26.3); loaded from the wiki,
+// never copied into this site. If one fails to load, its measured color above shows instead.
+const WIKI_TEX = {
+  smooth_stone: 'Smooth_Stone_(texture)_JE2_BE2.png',
+  stone: 'Stone_(texture)_JE5_BE3.png',
+  cobblestone: 'Cobblestone_(texture)_JE5_BE3.png',
+  stone_bricks: 'Stone_Bricks_(texture)_JE3_BE2.png',
+  polished_andesite: 'Polished_Andesite_(texture)_JE2_BE2.png',
+  polished_diorite: 'Polished_Diorite_(texture)_JE2_BE2.png',
+  polished_granite: 'Polished_Granite_(texture)_JE2_BE2.png',
+  deepslate_bricks: 'Deepslate_Bricks_(texture)_JE2_BE1.png',
+  polished_deepslate: 'Polished_Deepslate_(texture)_JE2.png',
+  cobbled_deepslate: 'Cobbled_Deepslate_(texture)_JE2.png',
+  bricks: 'Bricks_(texture)_JE5_BE3.png',
+  mud_bricks: 'Mud_Bricks_(texture)_JE1_BE1.png',
+  sandstone: 'Sandstone_(top_texture)_JE5_BE2.png',
+  quartz_block: 'Block_of_Quartz_(top_texture)_JE3_BE3.png',
+  white_terracotta: 'White_Terracotta_(texture)_JE1_BE1.png',
+  terracotta: 'Terracotta_(texture)_JE2_BE2.png',
+  white_concrete: 'White_Concrete_(texture)_JE1_BE1.png',
+  light_gray_concrete: 'Light_Gray_Concrete_(texture)_JE1_BE1.png',
+  gray_concrete: 'Gray_Concrete_(texture)_JE1_BE1.png',
+  black_concrete: 'Black_Concrete_(texture)_JE1_BE1.png',
+  brown_concrete: 'Brown_Concrete_(texture)_JE1_BE1.png',
+  red_concrete: 'Red_Concrete_(texture)_JE1_BE1.png',
+  orange_concrete: 'Orange_Concrete_(texture)_JE1_BE1.png',
+  yellow_concrete: 'Yellow_Concrete_(texture)_JE1_BE1.png',
+  lime_concrete: 'Lime_Concrete_(texture)_JE1_BE1.png',
+  green_concrete: 'Green_Concrete_(texture)_JE1_BE1.png',
+  cyan_concrete: 'Cyan_Concrete_(texture)_JE1_BE1.png',
+  light_blue_concrete: 'Light_Blue_Concrete_(texture)_JE1_BE1.png',
+  blue_concrete: 'Blue_Concrete_(texture)_JE1_BE1.png',
+  purple_concrete: 'Purple_Concrete_(texture)_JE1_BE1.png',
+  magenta_concrete: 'Magenta_Concrete_(texture)_JE1_BE1.png',
+  pink_concrete: 'Pink_Concrete_(texture)_JE1_BE1.png',
+};
+const texCss = name => `url("https://minecraft.wiki/images/${encodeURIComponent(WIKI_TEX[name]).replace(/\(/g, '%28').replace(/\)/g, '%29')}")`;
+try { localStorage.removeItem('midiblock-textures'); } catch { /* textures from an older version of this page */ }
 const nice = name => name.replace(/_/g, ' ');
 let openPicker = null;
-const refreshers = [];
 for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concrete'], ['blkarm', 'light_gray_concrete']]) {
   const sel = $(id);
   for (const name of M.DATA.build_blocks) sel.add(new Option(nice(name), name, false, name === def));
@@ -420,59 +450,9 @@ for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concre
   wrap.append(trigger, grid);
   sel.after(wrap);
   show();
-  refreshers.push(() => { for (const b of grid.children) b.style.setProperty('--t', texCss(b.dataset.v)); show(); });
 }
 document.addEventListener('click', e => { if (openPicker && !e.target.closest('.bp')) openPicker(); });
 
-// "Use my Minecraft textures": read only the needed block textures out of the player's own game file (a zip)
-$('texbtn').onclick = () => $('jarfile').click();
-$('texforget').onclick = () => { blockTex = {}; localStorage.removeItem(TEX_KEY); refreshers.forEach(f => f()); showTexState(); };
-$('jarfile').onchange = async e => {
-  const file = e.target.files[0];
-  e.target.value = '';
-  if (!file) return;
-  try {
-    const found = await readJarTextures(file);
-    const n = Object.keys(found).length;
-    if (!n) throw new Error("no block textures in it. Pick the game file, for example .minecraft/versions/26.3/26.3.jar");
-    blockTex = found;
-    try { localStorage.setItem(TEX_KEY, JSON.stringify(found)); } catch { /* still shown for this visit */ }
-    refreshers.forEach(f => f());
-    status(`Loaded ${n} of ${M.DATA.build_blocks.length} block textures from ${file.name}.`);
-  } catch (err) { status('Could not read textures: ' + err.message, true); }
-  showTexState();
-};
-function showTexState() { $('texforget').hidden = !Object.keys(blockTex).length; }
-showTexState();
-
-async function readJarTextures(file) {
-  const bytesOf = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
-  const tailStart = Math.max(0, file.size - 65557), tail = await bytesOf(tailStart, file.size), tv = new DataView(tail.buffer);
-  let end = -1;
-  for (let i = tail.length - 22; i >= 0; i--) if (tv.getUint32(i, true) === 0x06054b50) { end = i; break; }
-  if (end < 0) throw new Error("that isn't a .jar or .zip file.");
-  const cdSize = tv.getUint32(end + 12, true), cdOff = tv.getUint32(end + 16, true);
-  if (cdOff === 0xffffffff) throw new Error('that file is too big to read here.');
-  const cd = await bytesOf(cdOff, cdOff + cdSize), cv = new DataView(cd.buffer), dec = new TextDecoder();
-  const want = new Map(M.DATA.build_blocks.map(b => [`assets/minecraft/textures/block/${BLOCK_TEX[b] || b}.png`, b]));
-  const found = {};
-  for (let p = 0; p + 46 <= cd.length && cv.getUint32(p, true) === 0x02014b50;) {
-    const method = cv.getUint16(p + 10, true), size = cv.getUint32(p + 20, true), nlen = cv.getUint16(p + 28, true);
-    const name = dec.decode(cd.subarray(p + 46, p + 46 + nlen)), local = cv.getUint32(p + 42, true);
-    if (want.has(name) && (method === 0 || method === 8)) {
-      const lh = new DataView((await bytesOf(local, local + 30)).buffer);
-      const start = local + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
-      let blob = file.slice(start, start + size);
-      if (method === 8) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
-      const png = new Uint8Array(await blob.arrayBuffer());
-      let bin = '';
-      for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
-      found[want.get(name)] = 'data:image/png;base64,' + btoa(bin);
-    }
-    p += 46 + nlen + cv.getUint16(p + 30, true) + cv.getUint16(p + 32, true);
-  }
-  return found;
-}
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && openPicker) openPicker(); });
 
 // sliders: paint the filled part of the track up to the handle

@@ -96,6 +96,7 @@ Tests:
 - The Python note detection is adapted from Basic Pitch's code (Apache-2.0, see [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt))
 - [mido](https://github.com/mido/mido) (MIT), [numpy](https://numpy.org) (BSD), [onnxruntime](https://github.com/microsoft/onnxruntime) (MIT)
 - Instrument blocks and ranges from the [Minecraft Wiki](https://minecraft.wiki/w/Note_Block)
+- Block textures in the block picker are Mojang's, loaded from the [Minecraft Wiki](https://minecraft.wiki) at runtime (not stored in this repo)
 - Example song: Ode to Joy (Beethoven, public domain)
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
