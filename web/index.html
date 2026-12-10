@@ -45,6 +45,7 @@
   label { white-space: nowrap }
   /* settings: name and value on one line, the control full width underneath */
   #side { overflow-x: hidden }
+  #side > * { flex-shrink: 0 }
   .body > label:has(> input[type=range]), .body > label:has(> select) { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 8px; white-space: normal }
   .body > label:has(> input[type=range]) > input, .body > label:has(> select) > select, .body > label > .bp { grid-column: 1 / -1; grid-row: 2; width: 100% }
   label output { min-width: 2.5em; padding: 1px 9px; border-radius: 999px; background: #2a2a31; color: #f4a6c3; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums }
