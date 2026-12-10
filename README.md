@@ -56,6 +56,8 @@ The website is plain static files in `web/`. Serve the folder and open it:
 
 Then go to http://localhost:8000.
 
+Pushing to `main` deploys the website to https://midiblock.vercel.app automatically.
+
 Tests:
 - `python test_midi2nb.py`: checks timing, wiring, cutting, both layouts and detection.
 - `node web/test.mjs`: checks that the website builds exactly the same files as the Python version.
