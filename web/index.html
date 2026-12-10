@@ -985,7 +985,7 @@ function showHover(e) {
   else if (above.startsWith('rail')) text = 'Rail';
   else if ((b.get(`${x},2,${z}`) || '').startsWith('lever')) text = 'Loop lever: on, the song repeats; off, it plays once';
   else if (b.get(`${x},2,${z}`)) text = 'Start: press this button';
-  else if (result.build.loopPeriod && x === -2 && z === 2) text = 'Loop switch: the lever turns this torch off';
+  else if (result.build.loopPeriod && x === -2 && z === -2) text = 'Loop switch: the lever turns this torch off';
   else if (above === M.blocks().beat) text = 'Beat block: powers the arms beside it';
   else if (above) text = `Second-snake starter: ${above.replace(/\[.*/, '').replace(/_/g, ' ')}`;
   $('hover').textContent = text;

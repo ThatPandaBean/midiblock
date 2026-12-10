@@ -12,7 +12,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 
 **Pick a layout**
 - **Minecart track** (default): sit in the cart, press the button, and ride beside the notes as they play, out and back. Fast parts are spread over lanes side by side.
-- **Snake**: a compact build you stand next to and start with a button. Add a loop lever and the song repeats until you turn it off.
+- **Snake**: a compact build you stand next to and start with a button. At 20 Hz its two parts (even and odd game ticks) run side by side, turning together. Add a loop lever and the song repeats until you turn it off.
 
 **Shape the song**
 - Pick a note block instrument for each MIDI part, or untick parts and instruments to leave them out.

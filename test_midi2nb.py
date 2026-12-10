@@ -186,7 +186,7 @@ if __name__ == "__main__":
             run_checks(b, steps)
             span = max(b.fire.values()) - min(b.fire.values())
             assert b.loop_period >= span + m.LOOP_GAP, (b.loop_period, span)
-            assert b.blocks[(-3, 2, 2)].startswith("lever") and "gravel" in m.materials(b)
+            assert b.blocks[(-3, 2, -2)].startswith("lever") and "gravel" in m.materials(b)
             print(f"ok loop {hz} Hz, row {row}: the song repeats every {b.loop_period / 20:.2f} s ({span / 20:.2f} s of notes)")
         m.set_blocks()
         # track layout: exact timing, and every note sits next to where the cart is when it plays

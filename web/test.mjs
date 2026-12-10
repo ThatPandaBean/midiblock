@@ -97,7 +97,7 @@ cases.push(                                            // the loop lever (both w
   ['song.mid', {}, 0, 20, 7, 10, 0, true, null, [], false, 'snake', [null, null, null], true],
   ['song.mid', {}, 0, 2000, 4, 20, 0.5, true, [0, 12], [], false, 'snake', ['tinted_glass', null, null], true],
   ['hand.mid', {}, 0, 32, 7, 20, 0.5, true, null, [], false, 'snake', [null, null, null], true],
-  ['song.mid', {}, 0, 32, 1, 10, 0, true, null, [], false, 'snake', [null, null, null], true],     // arms too short: both refuse
+  ['song.mid', {}, 0, 32, 1, 20, 0, true, null, [], false, 'snake', [null, null, null], true],     // tiny arms
   ['song.mid', {}, 0, 0, 4, 20, 0.5, true, null, [], false, 'track', ['pink_stained_glass', 'quartz_block', null, INST], false],
 );
 const ref = JSON.parse(execFileSync('python', ['-c', py, JSON.stringify(cases)], { encoding: 'utf8', maxBuffer: 1 << 28 }));

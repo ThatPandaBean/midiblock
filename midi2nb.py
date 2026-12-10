@@ -64,7 +64,7 @@ def set_blocks(floor=None, beat=None, arm=None, instruments=None):
     INST_BLOCK = dict(instruments or {})
 DIRS = {(1, 0): "east", (-1, 0): "west", (0, 1): "south", (0, -1): "north"}
 GADGET_GT = 11          # game ticks from the start block to the second snake's start block
-SONG_OFFSET = 12        # 20 Hz with two snakes: first note plays this many game ticks after the press
+PAIR_OFFSET = 18        # 20 Hz snake: first note plays this many game ticks after the press
 
 
 # ---------- MIDI -> notes ----------
@@ -559,15 +559,6 @@ def layout(steps, row=32, max_arm=7, start=None, button=True):
 SWAP_DIR = {"east": "west", "west": "east", "north": "south", "south": "north"}
 
 
-def rot180(state):
-    """Turn a block state half a turn around the vertical axis."""
-    if state.startswith("redstone_wire"):
-        props = dict(p.split("=") for p in state[state.index("[") + 1:-1].split(","))
-        props = {SWAP_DIR.get(k, k): v for k, v in props.items()}
-        return "redstone_wire[" + ",".join(f"{k}={props[k]}" for k in ("east", "north", "south", "west")) + f",power={props['power']}]"
-    return re.sub(r"facing=(\w+)", lambda m: "facing=" + SWAP_DIR.get(m[1], m[1]), state)
-
-
 def gadget(b, ox=0, oz=0, flip=False):
     """Odd-delay starter. Its input is a strongly powered block at (ox,1,oz); it powers the block at
     (ox-2, 1, oz-6), or (ox-2, 1, oz+6) when flipped to extend toward +z. Measured: 11 game ticks."""
@@ -606,17 +597,99 @@ def build_song(steps, hz=20, row=32, max_arm=7, loop=False):
             add_loop(b, max_arm)
         return b
     even = {g: v for g, v in rel.items() if not g % 2}
-    b = layout({(SONG_OFFSET + g) // 2: v for g, v in even.items()}, row, max_arm, start=0)
-    o = layout({(SONG_OFFSET + g - GADGET_GT) // 2: v for g, v in odd.items()}, row, max_arm, start=0, button=False)
-    b.note_gt = {p: 2 * k - SONG_OFFSET for p, k in b.step_of.items()}
-    for (x, y, z), s in o.blocks.items():
-        b.put((-x - 2, y, -z - 6), rot180(s))
-    for (x, y, z), f in o.fire.items():
-        b.fire[(-x - 2, y, -z - 6)] = GADGET_GT + f
-        b.note_gt[(-x - 2, y, -z - 6)] = GADGET_GT + 2 * o.step_of[(x, y, z)] - SONG_OFFSET
-    gadget(b)
+    b = pair_layout({(PAIR_OFFSET + g) // 2: v for g, v in even.items()},
+                    {(PAIR_OFFSET + g - GADGET_GT) // 2: v for g, v in odd.items()}, row, max_arm)
     if loop:
         add_loop(b, max_arm)
+    return b
+
+
+def turn_cells(x, z, dx, s, length):
+    """s straight cells after the beat at (x, z), a turn column `length` long toward +z, then 3 cells back."""
+    xc = x + dx * (s + 1)
+    cells = [(x + dx * i, z, (dx, 0), (dx, 0)) for i in range(1, s + 1)]
+    cells.append((xc, z, (dx, 0), (0, 1)))
+    cells += [(xc, z + i, (0, 1), (0, 1)) for i in range(1, length)]
+    cells.append((xc, z + length, (0, 1), (-dx, 0)))
+    cells += [(xc - dx * i, z + length, (-dx, 0), (-dx, 0)) for i in (1, 2, 3)]
+    return cells, xc
+
+
+def pair_layout(even, odd, row=32, max_arm=7):
+    """20 Hz snake: two snakes side by side. even/odd: {redstone tick from that snake's start block: notes}.
+    The odd snake's start block is powered by the starter 11 game ticks after the button. Rows are `o` apart;
+    snake A uses rows 0, 3, 4, 7, 8..., snake B rows 1, 2, 5, 6... At each turn the snake on the outside
+    (the top row of the pair) bends around the inside one, so it may only turn once the inside one has."""
+    b = Build()
+    b.step_of = {}
+    o = max(2 * (max_arm + 1) + 3, 12)
+    b.put((0, 0, 0), FLOOR)
+    b.put((0, 1, 0), START)
+    b.put((0, 2, 0), "stone_button[face=floor,facing=east,powered=false]")
+    gadget(b, 0, 0, flip=True)                                     # powers (-2, 1, 6)
+    b.put((-2, 0, 6), FLOOR)
+    b.put((-2, 1, 6), START)
+    lead = [(-2, z, (0, 1), (0, 1)) for z in range(7, o)] + [(-2, o, (0, 1), (1, 0))]
+    lanes = [dict(steps=even, x=0, z=0, dx=1, row=0, row_x0=0, prev=0, cum=0, lead=[], gt0=0, col={}, done=not even),
+             dict(steps=odd, x=-2, z=o, dx=1, row=1, row_x0=-2, prev=0, cum=0, lead=lead, gt0=GADGET_GT, col={}, done=not odd)]
+    events = sorted((L["gt0"] + 2 * t, i, t) for i, L in enumerate(lanes) for t in L["steps"])
+    left = [len(L["steps"]) for L in lanes]
+    for _, i, tick in events:
+        L, M = lanes[i], lanes[1 - i]
+        x, z, dx = L["x"], L["z"], L["dx"]
+        d = tick - L["prev"]
+        L["prev"] = tick
+        path = None
+        if L["lead"]:                                                # first beat of snake B
+            m = max(2, math.ceil(d / 4))
+            while (path := fill(L["lead"] + [(x + dx * k, z, (dx, 0), (dx, 0)) for k in range(1, m + 1)], d)) is None:
+                m += 1
+                if m > d + 64:
+                    sys.exit("layout bug: could not start the second snake")
+            L["lead"] = []
+            x += dx * (m + 1)
+        elif abs(x - L["row_x0"]) >= row:                          # time to turn
+            k, outer = L["row"] // 2, L["row"] % 2 == 0
+            lim, rows = None, 3 if outer else 1
+            if M["done"] and M["row"] // 2 < k:
+                rows = 1                                           # the other snake ended behind: nothing to go around
+            elif outer and M["row"] // 2 > k:
+                lim = M["col"][k] + 3 * dx                         # go around the inside snake's turn
+            elif outer and M["done"]:
+                lim, rows = M["front"] + 3 * dx, 2                 # go around where the inside snake ended
+            wait = outer and not M["done"] and M["row"] // 2 <= k
+            if not wait:
+                s_ = 3 if lim is None else max(3, dx * (lim - x) - 1)
+                cells, xc = turn_cells(x, z, dx, s_, rows * o)
+                path = fill(cells, d)
+                if path:
+                    L["col"][k] = xc
+                    L["row"] += rows
+                    z = L["row"] * o
+                    x = xc - 4 * dx
+                    dx = -dx
+                    L["row_x0"] = x
+            if not path and abs(x - L["row_x0"]) > 4 * row:
+                sys.exit(f"no pause long enough to turn the snakes about {(L['gt0'] + 2 * tick - PAIR_OFFSET) / 20:.1f} s in; "
+                         "try a larger --row")
+        if not path:
+            m = max(2, math.ceil(d / 4))
+            path = fill([(x + dx * k, z, (dx, 0), (dx, 0)) for k in range(1, m + 1)], d)
+            x += dx * (m + 1)
+        place_path(b, path)
+        L["cum"] += sum(c[4] for c in path)
+        before = set(b.fire)
+        place_step(b, x, z, L["steps"][tick], max_arm, tick, L["gt0"] + 2 * L["cum"])
+        for pos in set(b.fire) - before:
+            b.step_of[pos] = (i, tick)
+        L["x"], L["z"], L["dx"], L["front"] = x, z, dx, x + dx
+        left[i] -= 1
+        L["done"] = left[i] == 0
+    b.note_gt = {p: lanes[i]["gt0"] + 2 * t - PAIR_OFFSET for p, (i, t) in b.step_of.items()}
+    # the loop wire leaves from the snake on the later row: nothing lies ahead of it on its row
+    A, B = lanes
+    src = B if B["steps"] and B["row"] // 2 > A["row"] // 2 else A
+    b.end = (src["x"], src["z"], src["dx"], src["gt0"] + 2 * src["cum"])
     return b
 
 
@@ -624,27 +697,18 @@ LOOP_GAP = 20              # game ticks of silence between the last note and the
 
 
 def add_loop(b, max_arm):
-    """A wire from the last beat block around the outside of the build back into the start block, through a
-    repeater that a lever unlocks (lever off: the song plays once). Sets b.loop_period in game ticks."""
+    """A wire from the last beat block around the outside of the build back into the start block from -z, through
+    a repeater that a lever unlocks (lever off: the song plays once). Sets b.loop_period in game ticks."""
     x, z, dx, t_end = b.end
     (mnx, _, mnz), size = bounds(b)
-    mxx, mxz = mnx + size[0] - 1, mnz + size[2] - 1
-    # the wire comes back between the first two rows (or just past the only row), where no note block is near
-    zb = max_arm + 2 if z > 0 else max_arm + 3
-    if zb < 4:
-        sys.exit("the loop needs --max-arm 2 or more")
-    if dx == 1 and z > 0:
-        points = [(mxx + 3, z), (mxx + 3, mxz + 3), (mnx - 3, mxz + 3), (mnx - 3, zb), (0, zb), (0, 3)]
-    elif dx == 1:
-        points = [(mxx + 3, z), (mxx + 3, zb), (0, zb), (0, 3)]
-    else:
-        points = [(mnx - 3, z), (mnx - 3, zb), (0, zb), (0, 3)]
+    edge = mnx + size[0] + 2 if dx == 1 else mnx - 3
+    zt = min(mnz, -2) - 3
     pos = [(x, z)]
-    for px, pz in points:
+    for px, pz in [(edge, z), (edge, zt), (0, zt), (0, -3)]:
         while pos[-1] != (px, pz):
             cx, cz = pos[-1]
             pos.append((cx + (px > cx) - (px < cx), cz + (pz > cz) - (pz < cz)))
-    pos.append((0, 2))                                 # the lever's gate
+    pos.append((0, -2))                                # the lever's gate
     cells = [(cx, cz, (cx - pos[i][0], cz - pos[i][1]), (pos[i + 2][0] - cx, pos[i + 2][1] - cz))
              for i, (cx, cz) in enumerate(pos[1:-1])]
     first, last = min(b.fire.values()), max(b.fire.values())
@@ -656,12 +720,12 @@ def add_loop(b, max_arm):
             sys.exit("could not time the loop wire")
     place_path(b, path)
     b.loop_period = t_end + 2 * d + 4
-    b.put((0, 0, 2), FLOOR); b.put((0, 1, 2), "repeater[delay=1,facing=south,locked=true,powered=false]")   # gate
-    b.put((0, 0, 1), FLOOR); b.put((0, 1, 1), "repeater[delay=1,facing=south,locked=false,powered=false]")  # into the start block
-    b.put((-1, 0, 2), FLOOR); b.put((-1, 1, 2), "repeater[delay=1,facing=west,locked=false,powered=true]")  # locks the gate
-    b.put((-2, 1, 2), "redstone_wall_torch[facing=east,lit=true]")    # off while the lever is on
-    b.put((-3, 0, 2), FLOOR); b.put((-3, 1, 2), START)
-    b.put((-3, 2, 2), "lever[face=floor,facing=north,powered=false]")
+    b.put((0, 0, -2), FLOOR); b.put((0, 1, -2), "repeater[delay=1,facing=north,locked=true,powered=false]")   # gate
+    b.put((0, 0, -1), FLOOR); b.put((0, 1, -1), "repeater[delay=1,facing=north,locked=false,powered=false]")  # into the start block
+    b.put((-1, 0, -2), FLOOR); b.put((-1, 1, -2), "repeater[delay=1,facing=west,locked=false,powered=true]")  # locks the gate
+    b.put((-2, 1, -2), "redstone_wall_torch[facing=east,lit=true]")   # off while the lever is on
+    b.put((-3, 0, -2), FLOOR); b.put((-3, 1, -2), START)
+    b.put((-3, 2, -2), "lever[face=floor,facing=north,powered=false]")
 
 
 

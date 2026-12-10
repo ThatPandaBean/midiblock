@@ -439,15 +439,6 @@ function layout(steps, row = 32, maxArm = 7, start = null, button = true) {
 }
 
 const SWAP_DIR = { east: 'west', west: 'east', north: 'south', south: 'north' };
-function rot180(state) {
-  if (state.startsWith('redstone_wire')) {
-    const props = {};
-    for (const p of state.slice(state.indexOf('[') + 1, -1).split(',')) { const [k, v] = p.split('='); props[SWAP_DIR[k] || k] = v; }
-    return 'redstone_wire[' + ['east', 'north', 'south', 'west'].map(k => `${k}=${props[k]}`).join(',') + `,power=${props.power}]`;
-  }
-  return state.replace(/facing=(\w+)/g, (_, d) => 'facing=' + (SWAP_DIR[d] || d));
-}
-
 // odd-delay starter (see ../midi2nb.py gadget): input is the powered block at (ox,1,oz); it powers (ox-2,1,oz-6),
 // or (ox-2,1,oz+6) when flipped to extend toward +z
 function gadget(b, ox = 0, oz = 0, flip = false) {
@@ -468,7 +459,7 @@ function gadget(b, ox = 0, oz = 0, flip = false) {
   put(-1, 1, -5, 'repeater[delay=1,facing=east,locked=false,powered=true]');
 }
 
-const GADGET_GT = 11, SONG_OFFSET = 12;
+const GADGET_GT = 11, PAIR_OFFSET = 18;   // PAIR_OFFSET: 20 Hz snake's first note, game ticks after the press
 const notesOf = m => [...m.values()].map(([i, n]) => [i, n]);
 
 // steps keyed by ticks of 1/hz s -> a Build whose note blocks all play at the right time
@@ -484,18 +475,84 @@ function buildSong(steps, hz = 20, row = 32, maxArm = 7, loop = false) {
     if (loop) addLoop(b, maxArm);
     return b;
   }
-  const b = layout(new Map(even.map(([g, v]) => [(SONG_OFFSET + g) / 2, v])), row, maxArm, 0);
-  const o = layout(new Map(odd.map(([g, v]) => [(SONG_OFFSET + g - GADGET_GT) / 2, v])), row, maxArm, 0, false);
-  for (const [p, k] of b.stepOf) b.noteGt.set(p, 2 * k - SONG_OFFSET);
-  const mv = k => { const [x, y, z] = k.split(',').map(Number); return [-x - 2, y, -z - 6]; };
-  for (const [k, s] of o.blocks) { const [x, y, z] = mv(k); b.put(x, y, z, rot180(s)); }
-  for (const [k, f] of o.fire) {
-    const p = mv(k).join(',');
-    b.fire.set(p, GADGET_GT + f);
-    b.noteGt.set(p, GADGET_GT + 2 * o.stepOf.get(k) - SONG_OFFSET);
-  }
-  gadget(b);
+  const b = pairLayout(new Map(even.map(([g, v]) => [(PAIR_OFFSET + g) / 2, v])),
+    new Map(odd.map(([g, v]) => [(PAIR_OFFSET + g - GADGET_GT) / 2, v])), row, maxArm);
   if (loop) addLoop(b, maxArm);
+  return b;
+}
+
+// s straight cells after the beat at (x, z), a turn column `length` long toward +z, then 3 cells back
+function turnCells(x, z, dx, s, length) {
+  const xc = x + dx * (s + 1), cells = [];
+  for (let i = 1; i <= s; i++) cells.push([x + dx * i, z, [dx, 0], [dx, 0]]);
+  cells.push([xc, z, [dx, 0], [0, 1]]);
+  for (let i = 1; i < length; i++) cells.push([xc, z + i, [0, 1], [0, 1]]);
+  cells.push([xc, z + length, [0, 1], [-dx, 0]]);
+  for (const i of [1, 2, 3]) cells.push([xc - dx * i, z + length, [-dx, 0], [-dx, 0]]);
+  return [cells, xc];
+}
+
+// 20 Hz snake: two snakes side by side (same as ../midi2nb.py pair_layout). Rows are o apart; at each turn the
+// snake on the outside (top row of the pair) bends around the inside one, so it may only turn once that one has.
+function pairLayout(even, odd, row = 32, maxArm = 7) {
+  const b = new Build(), o = Math.max(2 * (maxArm + 1) + 3, 12);
+  b.put(0, 0, 0, FLOOR); b.put(0, 1, 0, START);
+  b.put(0, 2, 0, 'stone_button[face=floor,facing=east,powered=false]');
+  gadget(b, 0, 0, true);                                      // powers (-2, 1, 6)
+  b.put(-2, 0, 6, FLOOR); b.put(-2, 1, 6, START);
+  const lead = [];
+  for (let z = 7; z < o; z++) lead.push([-2, z, [0, 1], [0, 1]]);
+  lead.push([-2, o, [0, 1], [1, 0]]);
+  const lanes = [
+    { steps: even, x: 0, z: 0, dx: 1, row: 0, rowX0: 0, prev: 0, cum: 0, lead: [], gt0: 0, col: {}, done: !even.size },
+    { steps: odd, x: -2, z: o, dx: 1, row: 1, rowX0: -2, prev: 0, cum: 0, lead, gt0: GADGET_GT, col: {}, done: !odd.size }];
+  const events = [];
+  lanes.forEach((L, i) => { for (const t of L.steps.keys()) events.push([L.gt0 + 2 * t, i, t]); });
+  events.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
+  const left = lanes.map(L => L.steps.size), lane = new Map();
+  for (const [, i, tick] of events) {
+    const L = lanes[i], M = lanes[1 - i];
+    let { x, z, dx } = L, path = null;
+    const d = tick - L.prev;
+    L.prev = tick;
+    if (L.lead.length) {                                      // first beat of snake B
+      let m = Math.max(2, Math.ceil(d / 4));
+      const straight = n => { const c = []; for (let k = 1; k <= n; k++) c.push([x + dx * k, z, [dx, 0], [dx, 0]]); return c; };
+      while ((path = fill([...L.lead, ...straight(m)], d)) === null) if (++m > d + 64) throw new Error('layout bug: could not start the second snake.');
+      L.lead = [];
+      x += dx * (m + 1);
+    } else if (Math.abs(x - L.rowX0) >= row) {               // time to turn
+      const k = Math.floor(L.row / 2), outer = L.row % 2 === 0, mk = Math.floor(M.row / 2);
+      let lim = null, rows = outer ? 3 : 1;
+      if (M.done && mk < k) rows = 1;                         // the other snake ended behind: nothing to go around
+      else if (outer && mk > k) lim = M.col[k] + 3 * dx;      // go around the inside snake's turn
+      else if (outer && M.done) { lim = M.front + 3 * dx; rows = 2; }   // go around where the inside snake ended
+      const wait = outer && !M.done && mk <= k;
+      if (!wait) {
+        const [cells, xc] = turnCells(x, z, dx, lim === null ? 3 : Math.max(3, dx * (lim - x) - 1), rows * o);
+        path = fill(cells, d);
+        if (path) { L.col[k] = xc; L.row += rows; z = L.row * o; x = xc - 4 * dx; dx = -dx; L.rowX0 = x; }
+      }
+      if (!path && Math.abs(x - L.rowX0) > 4 * row) throw new Error(`no pause long enough to turn the snakes about ${((L.gt0 + 2 * tick - PAIR_OFFSET) / 20).toFixed(1)} s in. Try a longer row.`);
+    }
+    if (!path) {
+      const m = Math.max(2, Math.ceil(d / 4)), cells = [];
+      for (let k = 1; k <= m; k++) cells.push([x + dx * k, z, [dx, 0], [dx, 0]]);
+      path = fill(cells, d);
+      x += dx * (m + 1);
+    }
+    placePath(b, path);
+    for (const c of path) L.cum += c[4];
+    const before = new Set(b.fire.keys());
+    placeStep(b, x, z, L.steps.get(tick), maxArm, tick, L.gt0 + 2 * L.cum);
+    for (const p of b.fire.keys()) if (!before.has(p)) lane.set(p, i);
+    Object.assign(L, { x, z, dx, front: x + dx });
+    L.done = --left[i] === 0;
+  }
+  for (const [p, t] of b.stepOf) b.noteGt.set(p, lanes[lane.get(p)].gt0 + 2 * t - PAIR_OFFSET);
+  // the loop wire leaves from the snake on the later row: nothing lies ahead of it on its row
+  const [A, B] = lanes, src = B.steps.size && Math.floor(B.row / 2) > Math.floor(A.row / 2) ? B : A;
+  b.end = [src.x, src.z, src.dx, src.gt0 + 2 * src.cum];
   return b;
 }
 
@@ -505,20 +562,16 @@ const LOOP_GAP = 20;       // game ticks of silence between the last note and th
 // that a lever unlocks (lever off: the song plays once). Same as ../midi2nb.py add_loop. Sets b.loopPeriod.
 function addLoop(b, maxArm) {
   const [x, z, dx, tEnd] = b.end;
-  const [mn, size] = bounds(b), mxx = mn[0] + size[0] - 1, mxz = mn[2] + size[2] - 1;
-  const zb = z > 0 ? maxArm + 2 : maxArm + 3;
-  if (zb < 4) throw new Error('the loop needs an arm length of 2 or more.');
-  const points = dx === 1 && z > 0 ? [[mxx + 3, z], [mxx + 3, mxz + 3], [mn[0] - 3, mxz + 3], [mn[0] - 3, zb], [0, zb], [0, 3]]
-    : dx === 1 ? [[mxx + 3, z], [mxx + 3, zb], [0, zb], [0, 3]]
-    : [[mn[0] - 3, z], [mn[0] - 3, zb], [0, zb], [0, 3]];
+  const [mn, size] = bounds(b);
+  const edge = dx === 1 ? mn[0] + size[0] + 2 : mn[0] - 3, zt = Math.min(mn[2], -2) - 3;
   const pos = [[x, z]];
-  for (const [px, pz] of points) {
+  for (const [px, pz] of [[edge, z], [edge, zt], [0, zt], [0, -3]]) {
     while (pos.at(-1)[0] !== px || pos.at(-1)[1] !== pz) {
       const [cx, cz] = pos.at(-1);
       pos.push([cx + Math.sign(px - cx), cz + Math.sign(pz - cz)]);
     }
   }
-  pos.push([0, 2]);                                  // the lever's gate
+  pos.push([0, -2]);                                 // the lever's gate
   const cells = pos.slice(1, -1).map(([cx, cz], i) => [cx, cz, [cx - pos[i][0], cz - pos[i][1]], [pos[i + 2][0] - cx, pos[i + 2][1] - cz]]);
   const fires = [...b.fire.values()], first = Math.min(...fires), last = Math.max(...fires);
   // the start block is powered again tEnd + 2*d + 4 game ticks after the first time (gate and feed: 2 each)
@@ -526,12 +579,12 @@ function addLoop(b, maxArm) {
   while ((path = fill(cells, d)) === null) if (++d > 4 * cells.length) throw new Error('could not time the loop wire.');
   placePath(b, path);
   b.loopPeriod = tEnd + 2 * d + 4;
-  b.put(0, 0, 2, FLOOR); b.put(0, 1, 2, 'repeater[delay=1,facing=south,locked=true,powered=false]');
-  b.put(0, 0, 1, FLOOR); b.put(0, 1, 1, 'repeater[delay=1,facing=south,locked=false,powered=false]');
-  b.put(-1, 0, 2, FLOOR); b.put(-1, 1, 2, 'repeater[delay=1,facing=west,locked=false,powered=true]');
-  b.put(-2, 1, 2, 'redstone_wall_torch[facing=east,lit=true]');
-  b.put(-3, 0, 2, FLOOR); b.put(-3, 1, 2, START);
-  b.put(-3, 2, 2, 'lever[face=floor,facing=north,powered=false]');
+  b.put(0, 0, -2, FLOOR); b.put(0, 1, -2, 'repeater[delay=1,facing=north,locked=true,powered=false]');
+  b.put(0, 0, -1, FLOOR); b.put(0, 1, -1, 'repeater[delay=1,facing=north,locked=false,powered=false]');
+  b.put(-1, 0, -2, FLOOR); b.put(-1, 1, -2, 'repeater[delay=1,facing=west,locked=false,powered=true]');
+  b.put(-2, 1, -2, 'redstone_wall_torch[facing=east,lit=true]');
+  b.put(-3, 0, -2, FLOOR); b.put(-3, 1, -2, START);
+  b.put(-3, 2, -2, 'lever[face=floor,facing=north,powered=false]');
 }
 
 
