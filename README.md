@@ -91,6 +91,9 @@ Tests:
 - Works best on one clear instrument or voice. Full songs with drums and singing come out messy.
 - It can't tell instruments apart, so everything becomes one part.
 
+**Stalls**
+- Redstone only runs within the server's simulation distance of a player. Walk away from a part that is still playing and it pauses, so the rest comes in late. Stay near the middle, or force-load the build (the `.mcfunction` file has the `/forceload` command at the top).
+
 **Size**
 - Long or busy songs make big builds. The track is as long as half the song at 8 blocks/s.
 

@@ -582,7 +582,7 @@ const LOOP_GAP = 20;       // game ticks of silence between the last note and th
 function addLoop(b, maxArm) {
   const [x, z, dx, tEnd] = b.end;
   const [mn, size] = bounds(b);
-  const edge = dx === 1 ? mn[0] + size[0] + 2 : mn[0] - 3, zt = Math.min(mn[2], -2) - 3;
+  const edge = dx === 1 ? mn[0] + size[0] + 2 : Math.min(mn[0], -3) - 3, zt = Math.min(mn[2], -2) - 3;
   const pos = [[x, z]];
   for (const [px, pz] of [[edge, z], [edge, zt], [0, zt], [0, -3]]) {
     while (pos.at(-1)[0] !== px || pos.at(-1)[1] !== pz) {
@@ -642,18 +642,20 @@ function placeArmStep(b, x, z, notes, side, fire, tick, y = 0) {
 
 const LEVEL = 4, PER_LEVEL = 2;                          // track: blocks between stacked levels, lanes per level
 
-// where a feeder runs (same as ../midi2nb.py stack_points): level t runs -z to zfar in column ca (t even) or
-// +z back to z=-2 in column cb (t odd); between levels a dust staircase, then 2 blocks over to the other column
-function stackPoints(start, levels, ca, cb, zfar) {
-  const pts = [start];
+// where a feeder runs (same as ../midi2nb.py stack_points): taps[t] = z of each lane on level t. Level t runs -z in
+// column ca (t even) or +z in column cb, next to it (t odd), and stops at its last lane, unless it climbs a staircase
+// to the next level: then it stops where the stairs land just past every lane of that level
+function stackPoints(start, taps, ca, cb) {
+  const pts = [start], n = taps.length;
   let [, y, z] = start;
-  for (let t = 0; t < levels; t++) {
-    const [col, other] = t % 2 === 0 ? [ca, cb] : [cb, ca], dz = t % 2 === 0 ? -1 : 1, end = t % 2 === 0 ? zfar : -2;
+  for (let t = 0; t < n; t++) {
+    const down = t % 2 === 0, [col, other, dz] = down ? [ca, cb, -1] : [cb, ca, 1];
+    const end = down ? (t === n - 1 ? Math.min(...taps[t]) : Math.min(Math.min(...taps[t]), Math.min(...taps[t + 1]) + LEVEL - 1))
+      : (t === n - 1 ? Math.max(...taps[t]) : Math.max(Math.max(...taps[t]), Math.max(...taps[t + 1]) - LEVEL + 1));
     while (z !== end) { z += dz; pts.push([col, y, z]); }
-    if (t === levels - 1) break;
+    if (t === n - 1) break;
     for (let i = 0; i < LEVEL; i++) { y++; z += dz; pts.push([col, y, z]); }
-    const s = other > col ? 1 : -1;
-    for (const i of [1, 2]) pts.push([col + s * i, y, z]);
+    pts.push([other, y, z]);
   }
   return pts;
 }
@@ -672,6 +674,20 @@ function placeStackFeeder(b, pts, din, taps) {
   const d = pts.map((p, i) => i < n - 1 ? [pts[i + 1][0] - p[0], pts[i + 1][2] - p[2]] : null);
   const dirin = [din, ...d.slice(0, -1)], same = (u, v) => u && v && u[0] === v[0] && u[1] === v[1];
   const ok = pts.map((p, i) => 0 < i && i < n - 1 && pts[i - 1][1] === p[1] && p[1] === pts[i + 1][1] && same(dirin[i], d[i]) && !taps.has(key(p)));
+  // dust cells that touch without being path neighbours join in Minecraft: no repeater on or between them
+  const where = new Map(pts.map((p, i) => [key(p), i]));
+  const solid = new Set([...pts.map(([x, y, z]) => key([x, y - 1, z])), ...b.blocks.keys()]);
+  const extra = pts.map(() => []);
+  pts.forEach(([x, y, z], i) => {
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const dy of [0, 1]) {
+      const j = where.get(key([x + dx, y + dy, z + dz]));
+      if (j === undefined || Math.abs(i - j) === 1) continue;
+      if (dy && (solid.has(key([x, y + 1, z])) || where.has(key([x, y + 1, z])))) continue;
+      extra[i].push([[dx, dz], dy ? 'up' : 'side']);
+      extra[j].push([[-dx, -dz], 'side']);
+      for (let k = Math.min(i, j); k <= Math.max(i, j); k++) ok[k] = false;
+    }
+  });
   const nxt = new Array(n).fill(n);
   for (let i = n - 1, j = n; i >= 0; i--) { nxt[i] = j; if (ok[i]) j = i; }
   let run = 0, delay = 0;
@@ -687,6 +703,7 @@ function placeStackFeeder(b, pts, din, taps) {
     const conns = [[[-dirin[i][0], -dirin[i][1]], 'side']];
     if (d[i]) conns.push([d[i], pts[i + 1][1] > y ? 'up' : 'side']);
     if (taps.has(key([x, y, z]))) { conns.push([taps.get(key([x, y, z])), 'side']); out.set(key([x, y, z]), delay); }
+    for (const [dd, v] of extra[i]) if (!conns.some(c => same(c[0], dd))) conns.push([dd, v]);
     b.put(x, y, z, wire3(conns));
   });
   return out;
@@ -795,29 +812,31 @@ function trackAt(steps, hz, maxArm, offset) {
   // feeders: one per parity, climbing a staircase to each of its levels; a lane starts one block +x of its tap
   const arrive = new Map(), x0 = new Map();
   const stack = (ks, start, din, ca, cb, prefix = []) => {
-    const levels = [...new Set(ks.map(level))].sort((p, q) => p - q), zfar = -Math.max(...ks.map(zl)) - 1;
-    const pts = [...prefix, ...stackPoints(start, levels.length, ca, cb, zfar)];
+    const levels = [...new Set(ks.map(level))].sort((p, q) => p - q);
+    const pts = [...prefix, ...stackPoints(start, levels.map(lv => ks.filter(k => level(k) === lv).map(k => -zl(k))), ca, cb)];
     const col = k => (level(k) - levels[0]) % 2 === 0 ? ca : cb, ytap = k => start[1] + LEVEL * (level(k) - levels[0]);
     const taps = new Map(ks.map(k => [[col(k), ytap(k), -zl(k)].join(','), [1, 0]]));
     const got = placeStackFeeder(b, pts, din, taps);
     for (const k of ks) { arrive.set(k, got.get([col(k), ytap(k), -zl(k)].join(','))); x0.set(k, col(k) + 1); }
   };
   if (E) {
-    stack(range(0, E, 1), [-2, 1, -1], [0, -1], -2, -4);
+    stack(range(0, E, 1), [-2, 1, -1], [0, -1], -2, -3);
     for (let k = 0; k < E; k++) arrive.set(k, arrive.get(k) + 1);   // G is powered one redstone tick after the button
   }
   if (lanes[1].length) {
     gadget(b, -2, 0, true);                                  // odd lanes start 11 game ticks after G
     b.put(-4, 0, 6, FLOOR); b.put(-4, 1, 6, START);          // the gadget powers this block
-    const yo = 1 + LEVEL * je, prefix = [[-4, 1, 7], [-5, 1, 7], [-6, 1, 7]];   // climb to the odd lanes' first level
-    let y = 1, z = 7;
-    while (y < yo) {
-      const steps = Math.min(LEVEL, yo - y);                  // LEVEL steps up, then a landing for a repeater
-      for (let i = 0; i < steps; i++) { y++; z++; prefix.push([-6, y, z]); }
-      if (y < yo) for (let i = 0; i < 3; i++) { z++; prefix.push([-6, y, z]); }
+    // the odd lanes' first level is above the even ones: climb there in a zigzag beside the starter (flights of
+    // LEVEL steps, a 3-block landing for a repeater, then back the other way in the next column)
+    const prefix = [[-4, 1, 7], [-5, 1, 7], [-6, 1, 7]];
+    let x = -6, y = 1, z = 7, dz = 1;
+    for (let f = 0; f < je; f++) {
+      for (let i = 0; i < LEVEL; i++) { y++; z += dz; prefix.push([x, y, z]); }
+      for (let i = 0; i < 3; i++) { z += dz; prefix.push([x, y, z]); }
+      if (f < je - 1 || x === -6) { x = -13 - x; dz = -dz; prefix.push([x, y, z]); }   // other column (end in -7, heading -z)
     }
-    prefix.push([-7, yo, z]);
-    stack(range(E, E + lanes[1].length, 1), [-8, yo, z], [0, 1], -8, -6, prefix);
+    if (x === -6) prefix.push([-7, y, z]);                   // no climb at all: step over to column -7
+    stack(range(E, E + lanes[1].length, 1), prefix.pop(), [0, 1], -7, -6, prefix);
   }
   for (const parity of [0, 1]) {
     lanes[parity].forEach((lane, j) => {
@@ -874,7 +893,9 @@ function mcfunction(build) {
   const [mn, size] = bounds(build);
   const lines = ['# MidiBlock build for Minecraft Java 26.3. Run it from a datapack function while standing where',
     `# the build's lowest corner should go. It fills ${size[0]} x ${size[1]} x ${size[2]} blocks toward +x, +y, +z.`,
-    '# Builds over 65536 blocks need: /gamerule max_command_sequence_length 1000000'];
+    '# Builds over 65536 blocks need: /gamerule max_command_sequence_length 1000000',
+    "# Redstone stops when you are farther away than the server's simulation distance, so the music stalls.",
+    `# To keep it all running, run this from the same spot: /forceload add ~ ~ ~${size[0] - 1} ~${size[2] - 1}`];
   const all = [...build.blocks].map(([k, s]) => [k.split(',').map(Number), s]).sort((a, b) => a[0][1] - b[0][1]);
   for (const [[x, y, z], s] of all) lines.push(`setblock ~${x - mn[0]} ~${y - mn[1]} ~${z - mn[2]} minecraft:${s}`);
   return lines.join('\n') + '\n';

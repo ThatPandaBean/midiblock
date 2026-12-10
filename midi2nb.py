@@ -751,7 +751,7 @@ def add_loop(b, max_arm):
     a repeater that a lever unlocks (lever off: the song plays once). Sets b.loop_period in game ticks."""
     x, z, dx, t_end = b.end
     (mnx, _, mnz), size = bounds(b)
-    edge = mnx + size[0] + 2 if dx == 1 else mnx - 3
+    edge = mnx + size[0] + 2 if dx == 1 else min(mnx, -3) - 3      # clear of the lever at x -3..0
     zt = min(mnz, -2) - 3
     pos = [(x, z)]
     for px, pz in [(edge, z), (edge, zt), (0, zt), (0, -3)]:
@@ -822,27 +822,30 @@ LEVEL = 4                  # track: blocks between stacked levels of lanes
 PER_LEVEL = 2              # track: lanes on each level
 
 
-def stack_points(start, levels, ca, cb, zfar):
-    """Where a feeder runs: a list of (x, y, z) from start (on level 0 in column ca, heading -z). Level t runs
-    -z to zfar in column ca when t is even, +z back to z=-2 in column cb when odd; between levels it climbs a
-    dust staircase of LEVEL steps, then steps 2 blocks over to the other column (so it never touches the stairs)."""
+def stack_points(start, taps, ca, cb):
+    """Where a feeder runs: a list of (x, y, z) from start (on the first level, in column ca, heading -z).
+    taps[t]: the z of each lane on level t (all negative). Level t runs -z in column ca when t is even, +z in
+    column cb (next to ca) when odd, and stops at its last lane, unless it climbs a dust staircase of LEVEL steps
+    to the next level: then it stops where the stairs land just past every lane of that level."""
     pts = [start]
     x, y, z = start
-    for t in range(levels):
-        col, other = (ca, cb) if t % 2 == 0 else (cb, ca)
-        dz = -1 if t % 2 == 0 else 1
-        end = zfar if t % 2 == 0 else -2
+    n = len(taps)
+    for t in range(n):
+        down = t % 2 == 0
+        col, other, dz = (ca, cb, -1) if down else (cb, ca, 1)
+        if down:
+            end = min(taps[t]) if t == n - 1 else min(min(taps[t]), min(taps[t + 1]) + LEVEL - 1)
+        else:
+            end = max(taps[t]) if t == n - 1 else max(max(taps[t]), max(taps[t + 1]) - LEVEL + 1)
         while z != end:
             z += dz
             pts.append((col, y, z))
-        if t == levels - 1:
+        if t == n - 1:
             break
         for _ in range(LEVEL):                                   # climb
             y, z = y + 1, z + dz
             pts.append((col, y, z))
-        s = 1 if other > col else -1
-        for i in (1, 2):
-            pts.append((col + s * i, y, z))
+        pts.append((other, y, z))
     return pts
 
 
@@ -858,12 +861,27 @@ def wire3(conns):
 def place_stack_feeder(b, pts, din, taps):
     """Dust along pts (3D, may climb), entering the first point moving din, with a 1-tick repeater whenever the
     signal would fade (only on flat straight cells that are not taps). taps: {(x, y, z): side the lane leaves by}.
-    Returns {tap: redstone ticks after the source is powered}."""
+    Where two dust cells that are not neighbours on the path still touch (side by side, or one step up with air
+    above the lower one), Minecraft joins them: no repeater goes between them, so the shortcut can't change the
+    timing. Returns {tap: redstone ticks after the source is powered}."""
     n = len(pts)
     d = [((pts[i + 1][0] - p[0], pts[i + 1][2] - p[2]) if i < n - 1 else None) for i, p in enumerate(pts)]
     dirin = [din] + d[:-1]
     ok = [0 < i < n - 1 and pts[i - 1][1] == pts[i][1] == pts[i + 1][1] and dirin[i] == d[i] and pts[i] not in taps
           for i in range(n)]
+    where = {p: i for i, p in enumerate(pts)}
+    solid = {(x, y - 1, z) for x, y, z in pts} | set(b.blocks)
+    extra = defaultdict(dict)                                  # point index -> {(dx, dz): 'side' or 'up'} shortcuts
+    for i, (x, y, z) in enumerate(pts):
+        for (dx, dz) in DIRS:
+            for dy in (0, 1):
+                j = where.get((x + dx, y + dy, z + dz))
+                if j is None or abs(i - j) == 1 or (dy and ((x, y + 1, z) in solid or (x, y + 1, z) in where)):
+                    continue
+                extra[i][(dx, dz)] = "up" if dy else "side"
+                extra[j][(-dx, -dz)] = "side"
+                for k in range(min(i, j), max(i, j) + 1):          # both ends stay dust, nothing between
+                    ok[k] = False
     nxt, j = [n] * n, n
     for i in range(n - 1, -1, -1):
         nxt[i] = j
@@ -885,6 +903,8 @@ def place_stack_feeder(b, pts, din, taps):
         if (x, y, z) in taps:
             conns[taps[(x, y, z)]] = "side"
             out[(x, y, z)] = delay
+        for dd, v in extra[i].items():
+            conns.setdefault(dd, v)
         b.put((x, y, z), wire3(conns))
     return out
 
@@ -1038,8 +1058,7 @@ def track_at(steps, hz, max_arm, offset):
 
         def stack(ks, start, din, ca, cb, prefix=()):
             levels = sorted({level(k) for k in ks})
-            zfar = -max(zl(k) for k in ks) - 1
-            pts = list(prefix) + stack_points(start, len(levels), ca, cb, zfar)
+            pts = list(prefix) + stack_points(start, [[-zl(k) for k in ks if level(k) == lv] for lv in levels], ca, cb)
             col = lambda k: ca if (level(k) - levels[0]) % 2 == 0 else cb
             ytap = lambda k: start[1] + LEVEL * (level(k) - levels[0])
             taps = {(col(k), ytap(k), -zl(k)): (1, 0) for k in ks}
@@ -1047,25 +1066,29 @@ def track_at(steps, hz, max_arm, offset):
             for k in ks:
                 arrive[k], x0[k] = got[(col(k), ytap(k), -zl(k))], col(k) + 1
         if E:
-            stack(range(E), (-2, 1, -1), (0, -1), -2, -4)
+            stack(range(E), (-2, 1, -1), (0, -1), -2, -3)
             for k in range(E):
                 arrive[k] += 1                                     # G is powered one redstone tick after the button
         if lanes[1]:
             gadget(b, -2, 0, flip=True)                            # odd lanes start 11 game ticks after G
             ox, oz = -4, 6
             b.put((ox, 0, oz), FLOOR); b.put((ox, 1, oz), START)  # the gadget powers this block
-            yo = 1 + LEVEL * je                                    # the odd lanes' first level: climb there first
-            prefix, y, z = [(-4, 1, 7), (-5, 1, 7), (-6, 1, 7)], 1, 7
-            while y < yo:                                          # LEVEL steps up, then a landing for a repeater
-                for _ in range(min(LEVEL, yo - y)):
-                    y, z = y + 1, z + 1
-                    prefix.append((-6, y, z))
-                if y < yo:
-                    for _ in range(3):
-                        z += 1
-                        prefix.append((-6, y, z))
-            prefix.append((-7, yo, z))
-            stack(range(E, E + len(lanes[1])), (-8, yo, z), (0, 1), -8, -6, prefix)
+            # the odd lanes' first level is above the even ones: climb there in a zigzag beside the starter (flights
+            # of LEVEL steps, a 3-block landing for a repeater, then back the other way in the next column)
+            prefix, x, y, z, dz = [(-4, 1, 7), (-5, 1, 7), (-6, 1, 7)], -6, 1, 7, 1
+            for f in range(je):
+                for _ in range(LEVEL):
+                    y, z = y + 1, z + dz
+                    prefix.append((x, y, z))
+                for _ in range(3):
+                    z += dz
+                    prefix.append((x, y, z))
+                if f < je - 1 or x == -6:                          # turn into the other column (end in -7, heading -z)
+                    x, dz = -13 - x, -dz                           # -6 <-> -7
+                    prefix.append((x, y, z))
+            if x == -6:                                            # no climb at all: step over to column -7
+                prefix.append((-7, y, z))
+            stack(range(E, E + len(lanes[1])), prefix.pop(), (0, 1), -7, -6, prefix)
 
         # ---- lanes ----
         for parity in (0, 1):
@@ -1169,7 +1192,9 @@ def mcfunction(b):
     mn, size = bounds(b)
     lines = ["# MidiBlock build for Minecraft Java 26.3. Run it from a datapack function while standing where",
              f"# the build's lowest corner should go. It fills {size[0]} x {size[1]} x {size[2]} blocks toward +x, +y, +z.",
-             "# Builds over 65536 blocks need: /gamerule max_command_sequence_length 1000000"]
+             "# Builds over 65536 blocks need: /gamerule max_command_sequence_length 1000000",
+             "# Redstone stops when you are farther away than the server's simulation distance, so the music stalls.",
+             f"# To keep it all running, run this from the same spot: /forceload add ~ ~ ~{size[0] - 1} ~{size[2] - 1}"]
     for (x, y, z), s in sorted(b.blocks.items(), key=lambda kv: kv[0][1]):
         lines.append(f"setblock ~{x - mn[0]} ~{y - mn[1]} ~{z - mn[2]} minecraft:{s}")
     return "\n".join(lines) + "\n"

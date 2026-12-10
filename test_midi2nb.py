@@ -91,6 +91,27 @@ def read_schem(path):
     return out
 
 
+def dead_ends(b):
+    """Dust with at most one working connection that isn't an arm tip (arm tips feed note blocks)."""
+    bl, out = b.blocks, []
+    face = {"north": (0, -1), "south": (0, 1), "east": (1, 0), "west": (-1, 0)}
+    for (x, y, z), s in bl.items():
+        if not s.startswith("redstone_wire") or bl.get((x, y - 1, z)) == m.ARM:
+            continue
+        n = 0
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            q = bl.get((x + dx, y, z + dz), "")
+            if q.startswith("redstone_wire") or q in (m.STEP, m.START, "stone") or q.startswith("stone_button"):
+                n += 1
+            elif q.startswith("repeater") and face[q.split("facing=")[1].split(",")[0]] in ((dx, dz), (-dx, -dz)):
+                n += 1
+            n += bl.get((x + dx, y + 1, z + dz), "").startswith("redstone_wire") and (x, y + 1, z) not in bl
+            n += bl.get((x + dx, y - 1, z + dz), "").startswith("redstone_wire") and (x + dx, y, z + dz) not in bl
+        if n <= 1:
+            out.append((x, y, z))
+    return out
+
+
 def run_checks(b, steps):
     bl = b.blocks
     # 1. timing: summing the placed repeaters (plus the gadget), every note block fires a fixed
@@ -180,7 +201,7 @@ if __name__ == "__main__":
             (w, h, l), mn = m.write_schem(b, out)
             back = read_schem(out)
             assert back == {(x - mn[0], y - mn[1], z - mn[2]): s for (x, y, z), s in b.blocks.items()}
-            assert len(m.mcfunction(b).splitlines()) == len(b.blocks) + 3
+            assert len(m.mcfunction(b).splitlines()) == len(b.blocks) + 5
             assert sum(m.materials(b).values()) == len(b.blocks)
             rows = len({z for (x, y, z), s in b.blocks.items() if s == m.STEP})
             assert rows >= 3, rows
@@ -210,6 +231,7 @@ if __name__ == "__main__":
             assert all((z > 0) == (m.cart_pos(f, L)[1] > 0) for (x, y, z), f in b.fire.items())
             assert any(s.startswith("sticky_piston") for s in b.blocks.values()) == (b.track["odd"] > 0)
             assert b.track["levels"] == -(-b.track["even"] // 2) + -(-b.track["odd"] // 2) and b.track["far"] <= 20, b.track
+            assert not dead_ends(b), dead_ends(b)
             print(f"ok track {hz} Hz: {len(b.fire)} note blocks, {b.track['lanes']} lanes on {b.track['levels']} levels, ride {L} blocks each way, "
                   f"notes within {far:.1f} blocks of the cart")
         # audio detection (needs ffmpeg and onnxruntime; downloads the model once): a C major scale as a WAV
