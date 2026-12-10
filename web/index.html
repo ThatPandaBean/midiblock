@@ -28,6 +28,7 @@
   #strip { top: auto; bottom: 0; height: 64px; cursor: crosshair; touch-action: none; border-top: 1px solid #333 }
   #strip:active { cursor: crosshair }
   #cuts .cut { display: flex; gap: 4px; align-items: center; font-size: 13px }
+  #savename { flex: 1; min-width: 0; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 6px 8px }
   #cuts input, .times input { width: 64px; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 4px }
   #cuts button { padding: 2px 8px }
   .times { display: flex; gap: 8px; align-items: center; justify-content: space-between }
@@ -177,6 +178,7 @@
   </div></details>
 
   <div class="row"><button id="play" disabled>Play preview</button><button id="reset">Reset view</button></div>
+  <label>Name <input id="savename" type="text" spellcheck="false" placeholder="song" aria-label="File name for the saved schematic"></label>
   <button id="save" disabled>Save schematic (.schem)</button>
   <button id="savefn" disabled>Save commands (.mcfunction)</button>
   <div id="report"></div>
@@ -640,6 +642,7 @@ for (const id of ['row', 'arm', 'transpose', 'sustain']) {
 const muted = new Set(), offInst = new Set();          // unticked MIDI channels and note block instruments
 
 function newSong() {
+  $('savename').value = fileName;                       // starts as the file's name; type over it to rename
   for (const k in rules) delete rules[k];
   muted.clear(); offInst.clear();
   resetCut();
@@ -752,11 +755,13 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   status(`Saved ${name}`);
 }
+// the name typed above the save buttons, without characters file systems refuse
+const saveName = () => $('savename').value.trim().replace(/\.(schem|mcfunction)$/i, '').replace(/[\\/:*?"<>|]+/g, '_') || fileName;
 $('save').onclick = async () => {
-  if (result) download(new Blob([await M.gzip(result.nbt.bytes)], { type: 'application/octet-stream' }), fileName + '.schem');
+  if (result) download(new Blob([await M.gzip(result.nbt.bytes)], { type: 'application/octet-stream' }), saveName() + '.schem');
 };
 $('savefn').onclick = () => {
-  const name = fileName.toLowerCase().replace(/[^a-z0-9_.-]+/g, '_') || 'song';   // function names must be lowercase
+  const name = saveName().toLowerCase().replace(/[^a-z0-9_.-]+/g, '_') || 'song';   // function names must be lowercase
   if (result) download(new Blob([M.mcfunction(result.build)], { type: 'text/plain' }), name + '.mcfunction');
 };
 
