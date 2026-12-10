@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MidiBlock: MIDI to Minecraft note blocks</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%23e6739f'/%3E%3Cpath d='M10 3v7.5a2 2 0 1 1-1.4-1.9V5L6 5.6V12a2 2 0 1 1-1.4-1.9V4.2z' fill='%23000'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%23583224'/%3E%3Crect x='1' y='1' width='14' height='14' fill='%237a4a33'/%3E%3Crect x='1' y='5' width='14' height='1' fill='%236a3f2c'/%3E%3Crect x='1' y='10' width='14' height='1' fill='%236a3f2c'/%3E%3Crect x='3' y='3' width='10' height='10' fill='%232b1a12'/%3E%3Crect x='8' y='4' width='1' height='6' fill='%23e6739f'/%3E%3Crect x='9' y='4' width='2' height='1' fill='%23e6739f'/%3E%3Crect x='11' y='5' width='1' height='1' fill='%23e6739f'/%3E%3Crect x='6' y='9' width='3' height='2' fill='%23e6739f'/%3E%3C/svg%3E">
 <style>
   * { box-sizing: border-box }
   body { margin: 0; height: 100vh; height: 100dvh; display: flex; background: #000; color: #eee; font: 14px system-ui, sans-serif }
@@ -38,7 +38,7 @@
   #side { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px }
   h1 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; line-height: 1 }
   button, select { font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 8px; padding: 8px }
-  button { cursor: pointer }
+  button { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   button:disabled { opacity: .4; cursor: default }
   #save:not(:disabled) { background: #e6739f; color: #000; border-color: #e6739f; font-weight: 600 }
   label { display: flex; align-items: center; justify-content: space-between; gap: 8px }
@@ -77,11 +77,11 @@
   /* sliders: pink fill up to the handle (--fill is set from the value), white handle with a pink ring */
   input[type=range] { --fill: 50%; -webkit-appearance: none; appearance: none; width: 100%; height: 22px; margin: 0; background: transparent; cursor: pointer }
   input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, #e6739f var(--fill), #34343c var(--fill)) }
-  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%; background: #fff; border: 3px solid #e6739f; box-shadow: 0 0 0 4px #e6739f2e; transition: box-shadow .15s }
-  input[type=range]:hover::-webkit-slider-thumb, input[type=range]:active::-webkit-slider-thumb { box-shadow: 0 0 0 7px #e6739f40 }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border: 0; border-radius: 2px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%23583224'/%3E%3Crect x='1' y='1' width='6' height='6' fill='%237a4a33'/%3E%3Crect x='2' y='2' width='4' height='4' fill='%232b1a12'/%3E%3Crect x='3' y='3' width='2' height='2' fill='%23e6739f'/%3E%3C/svg%3E") center / 100% 100%; image-rendering: pixelated; box-shadow: 0 1px 3px #0008; transition: transform .12s }
+  input[type=range]:hover::-webkit-slider-thumb, input[type=range]:active::-webkit-slider-thumb { transform: scale(1.15) }
   input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: #34343c }
   input[type=range]::-moz-range-progress { height: 6px; border-radius: 3px; background: #e6739f }
-  input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 3px solid #e6739f; box-shadow: 0 0 0 4px #e6739f2e }
+  input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 2px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%23583224'/%3E%3Crect x='1' y='1' width='6' height='6' fill='%237a4a33'/%3E%3Crect x='2' y='2' width='4' height='4' fill='%232b1a12'/%3E%3Crect x='3' y='3' width='2' height='2' fill='%23e6739f'/%3E%3C/svg%3E") center / 100% 100%; image-rendering: pixelated; box-shadow: 0 1px 3px #0008 }
   input[type=range]:focus-visible { outline: 2px solid #e6739f; outline-offset: 2px }
   #faq { margin-top: auto; border: 1px solid #333; border-radius: 8px; padding: 10px; color: #bbb; font-size: 12px }
   #faq h2 { margin: 0 0 4px; font-size: 13px; color: #eee }
@@ -107,9 +107,9 @@
 </main>
 <aside>
   <div id="side">
-  <h1><svg viewBox="0 0 16 16" width="34" height="34" aria-hidden="true"><rect width="16" height="16" rx="2" fill="#e6739f"/><rect x="1.5" y="1.5" width="13" height="13" rx="1" fill="none" stroke="#000" stroke-opacity=".25"/><path d="M10 3v7.5a2 2 0 1 1-1.4-1.9V5L6 5.6V12a2 2 0 1 1-1.4-1.9V4.2z" fill="#000"/></svg>MidiBlock</h1>
-  <div class="row"><button id="choose">Choose MIDI</button><button id="example">Try an example</button></div>
-  <button id="detect">Detect notes from audio or video</button>
+  <h1><svg viewBox='0 0 16 16' width='34' height='34' aria-hidden='true' shape-rendering='crispEdges'><rect width='16' height='16' fill='#583224'/><rect x='1' y='1' width='14' height='14' fill='#7a4a33'/><rect x='1' y='5' width='14' height='1' fill='#6a3f2c'/><rect x='1' y='10' width='14' height='1' fill='#6a3f2c'/><rect x='3' y='3' width='10' height='10' fill='#2b1a12'/><rect x='8' y='4' width='1' height='6' fill='#e6739f'/><rect x='9' y='4' width='2' height='1' fill='#e6739f'/><rect x='11' y='5' width='1' height='1' fill='#e6739f'/><rect x='6' y='9' width='3' height='2' fill='#e6739f'/></svg>MidiBlock</h1>
+  <div class="row"><button id="choose">Choose MIDI</button><button id="example">Example song</button></div>
+  <button id="detect">Detect from audio or video</button>
   <input id="mediafile" type="file" accept="audio/*,video/*" hidden>
   <small>Makes a Sponge .schem for Minecraft Java 26.3. Paste it with WorldEdit or Litematica. Detection runs on your device and works best on one instrument; songs with drums and singing come out messy.</small>
 
