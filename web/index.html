@@ -54,7 +54,7 @@
   #materials td:nth-child(2), #materials td:nth-child(3) { text-align: right; padding-left: 8px; white-space: nowrap }
   #channels label { font-size: 13px }
   #channels { display: flex; flex-direction: column; gap: 6px }
-  #channels select { padding: 4px 6px; width: 150px }
+  #channels select, #g-blocks select { padding: 4px 6px; width: 150px }
   .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; font-size: 12px; color: #bbb }
   .legend label { justify-content: flex-start; gap: 4px }
   .legend input, #channels input[type=checkbox] { margin: 0; accent-color: #e6739f }
@@ -128,6 +128,13 @@
     <small>Leaves out notes quieter than this (0 to 127 scale). Overtones are usually quiet.</small>
     <label>Max notes at once <input id="maxat" type="range" min="1" max="9" value="9"><output for="maxat"></output></label>
     <small>Keeps only the loudest notes that start together.</small>
+  </div></details>
+
+  <details class="group" id="g-blocks"><summary>Blocks</summary><div class="body">
+    <label>Floor <select id="blkfloor"></select></label>
+    <label>Beat blocks <select id="blkbeat"></select></label>
+    <label>Arm blocks <select id="blkarm"></select></label>
+    <small>Floor goes under all the redstone, so it's most of the build: cobblestone is the cheapest in survival. Beat blocks also make the start blocks. Instrument blocks under the note blocks can't change, since they set the sound.</small>
   </div></details>
 
   <details class="group" id="g-inst"><summary>Instruments</summary><div class="body">
@@ -340,6 +347,12 @@ $('example').onclick = () => {
 
 // ---------- settings ----------
 for (const id of ['hz', 'swap']) $(id).onchange = () => rebuild();
+// building block pickers: same safe list as the Python version
+for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concrete'], ['blkarm', 'light_gray_concrete']]) {
+  for (const name of M.DATA.build_blocks) $(id).add(new Option(name.replace(/_/g, ' '), name, false, name === def));
+  $(id).onchange = () => rebuild();
+}
+
 function showLayout() {
   const track = $('layout').value === 'track';
   $('rowlabel').hidden = track;
@@ -402,6 +415,7 @@ function rebuild() {
   stop();
   try {
     const hz = +$('hz').value, arm = +$('arm').value;
+    M.setBlocks($('blkfloor').value, $('blkbeat').value, $('blkarm').value);
     const eff = { ...rules };
     for (const ch of muted) eff['ch' + (ch + 1)] = 'off';
     const swap = $('swap').checked && (msgs.detected ? DETECT_SWAP : true);
@@ -434,7 +448,7 @@ function rebuild() {
       `Busiest beat: ${steps.get(busiest).size} notes at ${(busiest / hz).toFixed(2)} s`,
       build.track ? `Minecart track: ${build.track.L} blocks each way, ${build.track.lanes} lane${build.track.lanes > 1 ? 's' : ''} (${build.track.even} on even ticks, ${build.track.odd} on odd ticks).`
         : twoSnakes ? 'Two snakes (20 Hz): the button starts both.' : 'One snake.'];
-    if (build.track && build.track.lanes * build.track.spacing + 3 > 45) lines.push('The outer lanes are over 45 blocks from the rail: notes that far are hard to hear. Raise the arm length or thin out the notes.');
+    if (build.track && build.track.far > 45) lines.push('The outer lanes are over 45 blocks from the rail: notes that far are hard to hear. Raise the arm length or thin out the notes.');
     const say = (key, text) => { if (rep[key]) lines.push(`${text}: ${rep[key]}`); };
     say('swapped instrument', 'Moved to another instrument to fit');
     say('octave-shifted', 'Moved by octaves to fit');
@@ -549,7 +563,7 @@ function draw() {
     } else if (st.startsWith('stone_button')) {
       ctx.fillStyle = '#f2f2f2'; ctx.fillRect(px + 1, pz + 1, s - 2, s - 2);
       ctx.fillStyle = '#e6739f'; ctx.fillRect(px + s * 0.3, pz + s * 0.3, s * 0.4, s * 0.4);
-    } else if (st === 'white_concrete') {
+    } else if (st === M.blocks().beat) {
       ctx.fillStyle = '#f2f2f2'; ctx.fillRect(px + 1, pz + 1, s - 2, s - 2);
     } else if (st.startsWith('powered_rail') || st.startsWith('rail')) {
       ctx.fillStyle = st.startsWith('powered') ? '#c9a640' : '#9a9a9a';
@@ -720,7 +734,7 @@ function showHover(e) {
   else if (above.startsWith('powered_rail')) text = x <= 1 ? 'Start rail: put the minecart here' : 'Powered rail (kept on by the redstone block under it)';
   else if (above.startsWith('rail')) text = 'Rail';
   else if (b.get(`${x},2,${z}`)) text = 'Start: press this button';
-  else if (above === 'white_concrete') text = 'Beat block: powers the arms beside it';
+  else if (above === M.blocks().beat) text = 'Beat block: powers the arms beside it';
   else if (above) text = `Second-snake starter: ${above.replace(/\[.*/, '').replace(/_/g, ' ')}`;
   $('hover').textContent = text;
 }

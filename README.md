@@ -21,6 +21,10 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 - Cut it: keep one range and remove sections, on a timeline under the map.
 - For detected audio: strictness, chord snapping, a quiet-note cutoff and a max-notes-at-once limit.
 
+**Pick the blocks**
+- Swap the floor, beat and arm blocks (smooth stone, white and light gray concrete by default) for cheaper or nicer ones: cobblestone, stone bricks, deepslate, quartz, any concrete color and more.
+- On the track, lanes are packed with 3 empty blocks between a lane's outermost note block and the next lane, and one redstone block powers every 17 rails.
+
 **Check it**
 - A top-down map of the build. Hover a block to see what it is and when it plays.
 - A preview with simple browser tones. On the track, a cart moves along the map.
@@ -44,6 +48,7 @@ The same generator as a command line tool, with the same output as the website f
     python midi2nb.py song.mid
     python midi2nb.py clip.mp3 --strictness standard --save-midi
     python midi2nb.py song.mid --layout snake --keep 4-30 --cut 12-14 --mcfunction
+    python midi2nb.py song.mid --floor-block cobblestone --beat-block quartz_block --arm-block blue_concrete
 
 - Audio and video need [ffmpeg](https://ffmpeg.org) on the PATH. The model downloads once into `~/.cache/midiblock`.
 - `python midi2nb.py --help` lists every option.

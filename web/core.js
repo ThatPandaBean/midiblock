@@ -59,9 +59,20 @@ const DATA = {
     trumpet_weathered: ['didgeridoo', 'trumpet'], trumpet_oxidized: ['didgeridoo', 'trumpet_exposed'],
   },
   sustained: ['flute', 'didgeridoo', 'bit', 'trumpet', 'trumpet_exposed', 'trumpet_weathered', 'trumpet_oxidized'],
+  build_blocks: ['smooth_stone', 'stone', 'cobblestone', 'stone_bricks', 'polished_andesite', 'polished_diorite', 'polished_granite',
+    'deepslate_bricks', 'polished_deepslate', 'cobbled_deepslate', 'bricks', 'mud_bricks', 'sandstone', 'quartz_block',
+    'white_concrete', 'light_gray_concrete', 'gray_concrete', 'black_concrete', 'brown_concrete', 'red_concrete', 'orange_concrete',
+    'yellow_concrete', 'lime_concrete', 'green_concrete', 'cyan_concrete', 'light_blue_concrete', 'blue_concrete',
+    'purple_concrete', 'magenta_concrete', 'pink_concrete', 'white_terracotta', 'terracotta'],
 };
 const INSTR = DATA.instruments, INSTR_ORDER = Object.keys(INSTR);
-const FLOOR = 'smooth_stone', STEP = 'white_concrete', ARM = 'light_gray_concrete', START = 'white_concrete';
+let FLOOR = 'smooth_stone', STEP = 'white_concrete', ARM = 'light_gray_concrete', START = 'white_concrete';
+// swap the building blocks (same as midi2nb.set_blocks): floor under the redstone, beat + start blocks, arm blocks
+function setBlocks(floor = null, beat = null, arm = null) {
+  for (const v of [floor, beat, arm]) if (v !== null && !DATA.build_blocks.includes(v)) throw new Error(`${v} can't be used as a building block.`);
+  FLOOR = floor || 'smooth_stone'; STEP = beat || 'white_concrete'; ARM = arm || 'light_gray_concrete'; START = STEP;
+}
+const blocks = () => ({ floor: FLOOR, beat: STEP, arm: ARM });
 const DIRS = { '1,0': 'east', '-1,0': 'west', '0,1': 'south', '0,-1': 'north' };
 const dirName = d => DIRS[d[0] + ',' + d[1]];
 
@@ -516,21 +527,23 @@ function buildTrack(steps, hz = 20, maxArm = 4) {
   const last = beats.at(-1)[0];
   let L = Math.max(8, Math.ceil((0.4 * last - 2.1652) / 2) + 2);
   L += L % 2;
-  const sp = maxArm + 3, zl = k => 3 + k * sp, turnX = k => L + 3 + 2 * k;
+  const sp = maxArm + 5, turnX = k => L + 3 + 2 * k;        // widest lane pitch while dealing out beats
+  let Z = Array.from({ length: TRACK_MAX_LANES }, (_, k) => 3 + k * sp), ZB = [...Z];   // |z| of each lane going out / coming back
+  const zl = k => Z[k];
   const spot = tau => { const [x, side] = cartPos(tau, L); return [Math.min(Math.max(Math.trunc(x), 1), L - 1), side]; };
   const range = (a, b2, st) => { const r = []; for (let v = a; st > 0 ? v < b2 : v > b2; v += st) r.push(v); return r; };
   const path = (lane, k, x, side) => {
-    const z = zl(k), lx = lane.x, ls = lane.side;
+    const z = zl(k), zb = ZB[k], lx = lane.x, ls = lane.side;
     if (ls === side) {
       if (side < 0) return x - lx < 3 ? null : range(lx + 1, x, 1).map(xx => [xx, -z, [1, 0], [1, 0]]);
-      return lx - x < 3 ? null : range(lx - 1, x, -1).map(xx => [xx, z, [-1, 0], [-1, 0]]);
+      return lx - x < 3 ? null : range(lx - 1, x, -1).map(xx => [xx, zb, [-1, 0], [-1, 0]]);
     }
     if (ls < 0 && side > 0) {
       const tx = turnX(k), cells = range(lx + 1, tx, 1).map(xx => [xx, -z, [1, 0], [1, 0]]);
       cells.push([tx, -z, [1, 0], [0, 1]]);
-      for (const zz of range(-z + 1, z, 1)) cells.push([tx, zz, [0, 1], [0, 1]]);
-      cells.push([tx, z, [0, 1], [-1, 0]]);
-      for (const xx of range(tx - 1, x, -1)) cells.push([xx, z, [-1, 0], [-1, 0]]);
+      for (const zz of range(-z + 1, zb, 1)) cells.push([tx, zz, [0, 1], [0, 1]]);
+      cells.push([tx, zb, [0, 1], [-1, 0]]);
+      for (const xx of range(tx - 1, x, -1)) cells.push([xx, zb, [-1, 0], [-1, 0]]);
       return cells;
     }
     return null;
@@ -559,7 +572,9 @@ function buildTrack(steps, hz = 20, maxArm = 4) {
       Object.assign(lane, { tau, x, side });
     }
   }
-  const E = lanes[0].length, b = new Build();
+  const E = lanes[0].length;
+  const construct = () => {
+  const b = new Build();
   b.put(0, 0, 0, FLOOR);                               // under the start block; the rest of the middle row stays empty
   b.put(-1, 0, -1, FLOOR); b.put(-1, 1, -1, START);
   b.put(0, 0, -1, FLOOR); b.put(0, 1, -1, 'powered_rail[shape=east_west,powered=false,waterlogged=false]');
@@ -608,14 +623,35 @@ function buildTrack(steps, hz = 20, maxArm = 4) {
         placePath(b, filled);
         for (const c of filled) cum += 2 * c[4];
         const before = new Set(b.fire.keys());
-        placeArmStep(b, x, z * side, notes, side, cum, tau);
+        placeArmStep(b, x, side < 0 ? -z : ZB[k], notes, side, cum, tau);
         for (const pos of b.fire.keys()) if (!before.has(pos)) b.noteGt.set(pos, tau - TRACK_OFFSET);
         prev = { x, side, tau }; first = false;
       }
     });
   }
-  b.track = { L, lanes: E + lanes[1].length, even: E, odd: lanes[1].length, spacing: sp };
+  b.track = { L, lanes: E + lanes[1].length, even: E, odd: lanes[1].length, far: null };
   return b;
+  };
+  // pack the lanes on each side: 3 empty blocks between a lane's outermost note block (or its line) and the next lane
+  const pack = side => {
+    const tips = [...lanes[0], ...lanes[1]].map(lane => Math.max(0, ...lane.beats.filter(bt => bt[2] === side).map(bt => 1 + Math.ceil(bt[3].length / 2))));
+    const out = [3];
+    for (const tip of tips.slice(0, -1)) out.push(out.at(-1) + tip + 4);
+    return [out, out.at(-1) + tips.at(-1)];
+  };
+  const [[po, farO], [pb, farB]] = [pack(-1), pack(1)], wide = [...Z];
+  Z = [...po, ...wide.slice(po.length)]; ZB = [...pb, ...wide.slice(pb.length)];
+  try {
+    const b = construct();
+    b.track.far = Math.max(farO, farB);
+    return b;
+  } catch (e) {
+    if (!String(e.message).startsWith('layout bug')) throw e;
+    Z = wide; ZB = [...wide];
+    const b = construct();
+    b.track.far = Z[b.track.lanes - 1] + 1 + maxArm;
+    return b;
+  }
 }
 
 function bounds(build) {
@@ -676,5 +712,5 @@ async function gzip(bytes) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-g.MidiBlock = { buildTrack, cartPos, TRACK_OFFSET, cutter, DATA, INSTR, INSTR_ORDER, parseMidi, readNotes, budget, layout, buildSong, nbt, gzip, mcfunction, materials, fit, placePitch, autoInstrument, pyRound };
+g.MidiBlock = { setBlocks, blocks, buildTrack, cartPos, TRACK_OFFSET, cutter, DATA, INSTR, INSTR_ORDER, parseMidi, readNotes, budget, layout, buildSong, nbt, gzip, mcfunction, materials, fit, placePitch, autoInstrument, pyRound };
 })(globalThis);

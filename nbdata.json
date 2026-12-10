@@ -58,5 +58,11 @@
     "trumpet_weathered": ["didgeridoo", "trumpet"], "trumpet_oxidized": ["didgeridoo", "trumpet_exposed"]
   },
   "_sustained": "Instruments whose long notes are replayed (sustain), since a note block sound dies out quickly.",
-  "sustained": ["flute", "didgeridoo", "bit", "trumpet", "trumpet_exposed", "trumpet_weathered", "trumpet_oxidized"]
+  "sustained": ["flute", "didgeridoo", "bit", "trumpet", "trumpet_exposed", "trumpet_weathered", "trumpet_oxidized"],
+  "_build_blocks": "Blocks allowed for the floor, beat and arm blocks: full, solid, non-falling blocks that carry redstone power and hold dust and repeaters.",
+  "build_blocks": ["smooth_stone", "stone", "cobblestone", "stone_bricks", "polished_andesite", "polished_diorite", "polished_granite",
+    "deepslate_bricks", "polished_deepslate", "cobbled_deepslate", "bricks", "mud_bricks", "sandstone", "quartz_block",
+    "white_concrete", "light_gray_concrete", "gray_concrete", "black_concrete", "brown_concrete", "red_concrete", "orange_concrete",
+    "yellow_concrete", "lime_concrete", "green_concrete", "cyan_concrete", "light_blue_concrete", "blue_concrete",
+    "purple_concrete", "magenta_concrete", "pink_concrete", "white_terracotta", "terracotta"]
 }

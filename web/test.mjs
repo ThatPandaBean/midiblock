@@ -35,7 +35,8 @@ import midi2nb as m, test_midi2nb as t
 tmp = ${JSON.stringify(tmp)}
 t.make_test_midi(os.path.join(tmp, 'song.mid'))
 out = []
-for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay in json.loads(sys.argv[1]):
+for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk in json.loads(sys.argv[1]):
+    m.set_blocks(*blk)
     try:
         steps, rep = m.read_notes(os.path.join(tmp, name), rules, tr, hz, sus, swap, keep, cuts, dd)
         if lay == 'track':
@@ -84,11 +85,17 @@ cases.push(                                            // the minecart track lay
   ['song.mid', {}, 0, 0, 1, 20, 0.5, true, null, [], false, 'track'],      // tiny arms: chords spill into many lanes
   ['hand.mid', {}, 0, 0, 4, 20, 0.5, true, null, [], false, 'track'],
 );
+for (const c of cases) c.push([null, null, null]);
+cases.push(                                            // swapped building blocks, both layouts
+  ['song.mid', {}, 0, 0, 4, 20, 0.5, true, null, [], false, 'track', ['cobblestone', 'quartz_block', 'blue_concrete']],
+  ['song.mid', {}, 0, 32, 7, 20, 0.5, true, null, [], false, 'snake', ['stone_bricks', 'red_concrete', 'terracotta']],
+);
 const ref = JSON.parse(execFileSync('python', ['-c', py, JSON.stringify(cases)], { encoding: 'utf8', maxBuffer: 1 << 28 }));
 
-for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay]] of cases.entries()) {
+for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk]] of cases.entries()) {
   const r = ref[i];
   let mine;
+  M.setBlocks(...blk);
   try {
     let msgs = M.parseMidi(new Uint8Array(readFileSync(join(tmp, name))));
     if (keep || cuts.length) msgs = M.cutter(...(keep || [0, Infinity]), cuts).apply(msgs);

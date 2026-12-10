@@ -43,6 +43,16 @@ INSTR = DATA["instruments"]
 INSTR_ORDER = list(INSTR)
 
 FLOOR, STEP, ARM, START = "smooth_stone", "white_concrete", "light_gray_concrete", "white_concrete"
+
+
+def set_blocks(floor=None, beat=None, arm=None):
+    """Swap the building blocks: floor under the redstone, beat blocks (and the start blocks), arm blocks."""
+    global FLOOR, STEP, ARM, START
+    for name, value in (("floor", floor), ("beat", beat), ("arm", arm)):
+        if value is not None and value not in DATA["build_blocks"]:
+            sys.exit(f"--{name}-block must be one of: {', '.join(DATA['build_blocks'])}")
+    FLOOR, STEP, ARM = floor or "smooth_stone", beat or "white_concrete", arm or "light_gray_concrete"
+    START = STEP
 DIRS = {(1, 0): "east", (-1, 0): "west", (0, 1): "south", (0, -1): "north"}
 GADGET_GT = 11          # game ticks from the start block to the second snake's start block
 SONG_OFFSET = 12        # 20 Hz with two snakes: first note plays this many game ticks after the press
@@ -680,8 +690,10 @@ def build_track(steps, hz=20, max_arm=4):
     last = beats[-1][0]
     L = max(8, math.ceil((0.4 * last - 2.1652) / 2) + 2)
     L += L % 2                                                 # the cart model needs an even L
-    sp = max_arm + 3                                           # z distance between lanes
-    zl = lambda k: 3 + k * sp
+    sp = max_arm + 5                                           # widest lane pitch, used while dealing out beats
+    Z = [3 + k * sp for k in range(TRACK_MAX_LANES)]           # |z| of each lane's line, going out (packed tighter below)
+    ZB = list(Z)                                               # ... and coming back
+    zl = lambda k: Z[k]
     turn_x = lambda k: L + 3 + 2 * k
 
     def spot(tau):
@@ -690,7 +702,7 @@ def build_track(steps, hz=20, max_arm=4):
 
     def path(lane, k, x, side):
         """Cells from the lane's last point to a beat at x on side, or None if it can't be wired."""
-        cells, z = [], zl(k)
+        cells, z, zb = [], zl(k), ZB[k]
         lx, lside = lane["x"], lane["side"]
         if lside == side:
             if side < 0:
@@ -700,21 +712,19 @@ def build_track(steps, hz=20, max_arm=4):
             else:
                 if lx - x < 3:
                     return None
-                cells = [(xx, z, (-1, 0), (-1, 0)) for xx in range(lx - 1, x, -1)]
+                cells = [(xx, zb, (-1, 0), (-1, 0)) for xx in range(lx - 1, x, -1)]
         elif lside < 0 < side:
             tx = turn_x(k)
             cells = [(xx, -z, (1, 0), (1, 0)) for xx in range(lx + 1, tx)]
             cells.append((tx, -z, (1, 0), (0, 1)))
-            cells += [(tx, zz, (0, 1), (0, 1)) for zz in range(-z + 1, z)]
-            cells.append((tx, z, (0, 1), (-1, 0)))
-            cells += [(xx, z, (-1, 0), (-1, 0)) for xx in range(tx - 1, x, -1)]
+            cells += [(tx, zz, (0, 1), (0, 1)) for zz in range(-z + 1, zb)]
+            cells.append((tx, zb, (0, 1), (-1, 0)))
+            cells += [(xx, zb, (-1, 0), (-1, 0)) for xx in range(tx - 1, x, -1)]
         else:
             return None
         return cells
 
     lanes = {0: [], 1: []}                                     # parity -> [lane]
-    b = Build()
-    b.note_gt = {}
 
     # even lanes first (inner), then odd lanes outside them; a lane's first beat is wired from its feeder later
     for parity in (0, 1):
@@ -743,77 +753,103 @@ def build_track(steps, hz=20, max_arm=4):
             lane.update(tau=tau, x=x, side=side)
     E = len(lanes[0])
 
-    # ---- fixed parts: start, cart rails, feeders ----
-    b.put((0, 0, 0), FLOOR)                                    # under the start block; the rest of the middle row stays empty
-    b.put((-1, 0, -1), FLOOR); b.put((-1, 1, -1), START)          # block behind the cart (must stay a plain block)
-    b.put((0, 0, -1), FLOOR); b.put((0, 1, -1), "powered_rail[shape=east_west,powered=false,waterlogged=false]")
-    b.put((1, 0, -1), FLOOR); b.put((1, 1, -1), "rail[shape=east_west,waterlogged=false]")
-    b.put((0, 1, 0), START); b.put((0, 2, 0), "stone_button[face=floor,facing=east,powered=false]")
-    b.put((-1, 0, 1), FLOOR); b.put((-1, 1, 1), START)            # stop block at the end of the ride
-    for x in (0, 1):
-        b.put((x, 0, 1), FLOOR); b.put((x, 1, 1), "rail[shape=east_west,waterlogged=false]")
-    # one redstone block powers its rail and 8 more each way (17 rails), so one goes under every 17th rail
-    sources = {min(x, L) for x in range(10, L + 9, 17)}
-    for z in (-1, 1):
-        for x in range(2, L + 1):
-            b.put((x, 0, z), "redstone_block" if x in sources else FLOOR)
-            b.put((x, 1, z), "powered_rail[shape=east_west,powered=true,waterlogged=false]")
-    b.put((L + 1, 0, -1), FLOOR); b.put((L + 1, 1, -1), "rail[shape=south_west,waterlogged=false]")
-    b.put((L + 1, 0, 0), FLOOR); b.put((L + 1, 1, 0), "rail[shape=north_south,waterlogged=false]")
-    b.put((L + 1, 0, 1), FLOOR); b.put((L + 1, 1, 1), "rail[shape=north_west,waterlogged=false]")
-    b.put((-1, 0, 0), FLOOR); b.put((-1, 1, 0), "repeater[delay=1,facing=east,locked=false,powered=false]")
-    b.put((-2, 0, 0), FLOOR); b.put((-2, 1, 0), START)            # G: powered 2 game ticks after the button
-    arrive = {}                                                # lane index -> redstone ticks after the button
-    if E:
-        fcells = [(-2, -zz, (0, -1), (0, -1)) for zz in range(1, zl(E - 1) + 1)]
-        taps = {(-2, -zl(k)): (1, 0) for k in range(E)}
-        got = place_feeder(b, fcells, taps)
-        for k in range(E):
-            arrive[k] = 1 + got[(-2, -zl(k))]
-    if lanes[1]:
-        gadget(b, -2, 0, flip=True)                            # odd lanes start 11 game ticks after G
-        ox, oz = -4, 6
-        b.put((ox, 0, oz), FLOOR); b.put((ox, 1, oz), START)  # the gadget powers this block
-        far = zl(E + len(lanes[1]) - 1)
-        fcells = [(ox, oz + 1, (0, 1), (-1, 0)), (ox - 1, oz + 1, (-1, 0), (-1, 0)), (ox - 2, oz + 1, (-1, 0), (0, -1))]
-        fcells += [(ox - 2, zz, (0, -1), (0, -1)) for zz in range(oz, -far - 1, -1)]
-        taps = {(ox - 2, -zl(E + j)): (1, 0) for j in range(len(lanes[1]))}
-        got = place_feeder(b, fcells, taps)
-        for j in range(len(lanes[1])):
-            arrive[E + j] = got[(ox - 2, -zl(E + j))]            # redstone ticks after the gadget's output
+    # pack the lanes on each side: 3 empty blocks between a lane's outermost note block (or its line, if it has
+    # no notes on that side) and the next lane's line
+    def pack(side):
+        tips = [max([1 + math.ceil(len(n) / 2) for _, _, sd, n in lane["beats"] if sd == side], default=0)
+                for lane in lanes[0] + lanes[1]]
+        out = [3]
+        for tip in tips[:-1]:
+            out.append(out[-1] + tip + 4)
+        return out, out[-1] + tips[-1]
 
-    # ---- lanes ----
-    for parity in (0, 1):
-        for j, lane in enumerate(lanes[parity]):
-            k = j + (E if parity else 0)
-            z = zl(k)
-            if parity:
-                start_gt = 2 + GADGET_GT + 2 * arrive[k]           # G, the gadget, the feeder
-                x0 = -5
-            else:
-                start_gt = 2 * arrive[k]
-                x0 = -1
-            prev = {"x": x0 - 1, "side": -1, "tau": start_gt}
-            first = True
-            cum = start_gt
-            for tau, x, side, notes in lane["beats"]:
-                if first:
-                    cells = path({"x": x0 - 1, "side": -1}, k, x, side)
-                    filled = fill_from(cells, (tau - start_gt) // 2) if cells else None
+    def construct():
+        b = Build()
+        b.note_gt = {}
+        # ---- fixed parts: start, cart rails, feeders ----
+        b.put((0, 0, 0), FLOOR)                                    # under the start block; the rest of the middle row stays empty
+        b.put((-1, 0, -1), FLOOR); b.put((-1, 1, -1), START)          # block behind the cart (must stay a plain block)
+        b.put((0, 0, -1), FLOOR); b.put((0, 1, -1), "powered_rail[shape=east_west,powered=false,waterlogged=false]")
+        b.put((1, 0, -1), FLOOR); b.put((1, 1, -1), "rail[shape=east_west,waterlogged=false]")
+        b.put((0, 1, 0), START); b.put((0, 2, 0), "stone_button[face=floor,facing=east,powered=false]")
+        b.put((-1, 0, 1), FLOOR); b.put((-1, 1, 1), START)            # stop block at the end of the ride
+        for x in (0, 1):
+            b.put((x, 0, 1), FLOOR); b.put((x, 1, 1), "rail[shape=east_west,waterlogged=false]")
+        # one redstone block powers its rail and 8 more each way (17 rails), so one goes under every 17th rail
+        sources = {min(x, L) for x in range(10, L + 9, 17)}
+        for z in (-1, 1):
+            for x in range(2, L + 1):
+                b.put((x, 0, z), "redstone_block" if x in sources else FLOOR)
+                b.put((x, 1, z), "powered_rail[shape=east_west,powered=true,waterlogged=false]")
+        b.put((L + 1, 0, -1), FLOOR); b.put((L + 1, 1, -1), "rail[shape=south_west,waterlogged=false]")
+        b.put((L + 1, 0, 0), FLOOR); b.put((L + 1, 1, 0), "rail[shape=north_south,waterlogged=false]")
+        b.put((L + 1, 0, 1), FLOOR); b.put((L + 1, 1, 1), "rail[shape=north_west,waterlogged=false]")
+        b.put((-1, 0, 0), FLOOR); b.put((-1, 1, 0), "repeater[delay=1,facing=east,locked=false,powered=false]")
+        b.put((-2, 0, 0), FLOOR); b.put((-2, 1, 0), START)            # G: powered 2 game ticks after the button
+        arrive = {}                                                # lane index -> redstone ticks after the button
+        if E:
+            fcells = [(-2, -zz, (0, -1), (0, -1)) for zz in range(1, zl(E - 1) + 1)]
+            taps = {(-2, -zl(k)): (1, 0) for k in range(E)}
+            got = place_feeder(b, fcells, taps)
+            for k in range(E):
+                arrive[k] = 1 + got[(-2, -zl(k))]
+        if lanes[1]:
+            gadget(b, -2, 0, flip=True)                            # odd lanes start 11 game ticks after G
+            ox, oz = -4, 6
+            b.put((ox, 0, oz), FLOOR); b.put((ox, 1, oz), START)  # the gadget powers this block
+            far = zl(E + len(lanes[1]) - 1)
+            fcells = [(ox, oz + 1, (0, 1), (-1, 0)), (ox - 1, oz + 1, (-1, 0), (-1, 0)), (ox - 2, oz + 1, (-1, 0), (0, -1))]
+            fcells += [(ox - 2, zz, (0, -1), (0, -1)) for zz in range(oz, -far - 1, -1)]
+            taps = {(ox - 2, -zl(E + j)): (1, 0) for j in range(len(lanes[1]))}
+            got = place_feeder(b, fcells, taps)
+            for j in range(len(lanes[1])):
+                arrive[E + j] = got[(ox - 2, -zl(E + j))]            # redstone ticks after the gadget's output
+
+        # ---- lanes ----
+        for parity in (0, 1):
+            for j, lane in enumerate(lanes[parity]):
+                k = j + (E if parity else 0)
+                z = zl(k)
+                if parity:
+                    start_gt = 2 + GADGET_GT + 2 * arrive[k]           # G, the gadget, the feeder
+                    x0 = -5
                 else:
-                    cells = path(prev, k, x, side)
-                    filled = fill(cells, (tau - prev["tau"]) // 2) if cells else None
-                if filled is None:
-                    raise RuntimeError(f"layout bug: lane {k} cannot reach the beat at tick {tau}")
-                place_path(b, filled)
-                cum += 2 * sum(c[4] for c in filled)
-                before = set(b.fire)
-                place_arm_step(b, x, z * side, notes, side, cum)
-                for pos in set(b.fire) - before:
-                    b.note_gt[pos] = tau - TRACK_OFFSET
-                prev, first = {"x": x, "side": side, "tau": tau}, False
-    b.track = {"L": L, "lanes": E + len(lanes[1]), "even": E, "odd": len(lanes[1]), "spacing": sp}
-    return b
+                    start_gt = 2 * arrive[k]
+                    x0 = -1
+                prev = {"x": x0 - 1, "side": -1, "tau": start_gt}
+                first = True
+                cum = start_gt
+                for tau, x, side, notes in lane["beats"]:
+                    if first:
+                        cells = path({"x": x0 - 1, "side": -1}, k, x, side)
+                        filled = fill_from(cells, (tau - start_gt) // 2) if cells else None
+                    else:
+                        cells = path(prev, k, x, side)
+                        filled = fill(cells, (tau - prev["tau"]) // 2) if cells else None
+                    if filled is None:
+                        raise RuntimeError(f"layout bug: lane {k} cannot reach the beat at tick {tau}")
+                    place_path(b, filled)
+                    cum += 2 * sum(c[4] for c in filled)
+                    before = set(b.fire)
+                    place_arm_step(b, x, -z if side < 0 else ZB[k], notes, side, cum)
+                    for pos in set(b.fire) - before:
+                        b.note_gt[pos] = tau - TRACK_OFFSET
+                    prev, first = {"x": x, "side": side, "tau": tau}, False
+        b.track = {"L": L, "lanes": E + len(lanes[1]), "even": E, "odd": len(lanes[1]), "far": None}
+        return b
+
+    (po, far_o), (pb, far_b) = pack(-1), pack(1)
+    wide = list(Z)
+    Z, ZB = po + wide[len(po):], pb + wide[len(pb):]
+    try:
+        b = construct()
+        b.track["far"] = max(far_o, far_b)
+        return b
+    except RuntimeError:                                       # a tighter lane could not be wired: keep the wide pitch
+        Z, ZB = wide, list(wide)
+        b = construct()
+        b.track["far"] = Z[b.track["lanes"] - 1] + 1 + max_arm
+        return b
 
 
 # ---------- outputs ----------
@@ -911,6 +947,9 @@ def main(argv=None):
     p.add_argument("--layout", choices=("track", "snake"), default="track",
                    help="track: straight out-and-back lanes beside a minecart ride (default); snake: compact, button only")
     p.add_argument("--max-arm", type=int, default=None, help="arm length (snake default 7: 28 notes per beat; track default 4: 8 per lane)")
+    p.add_argument("--floor-block", help="block under the redstone (default smooth_stone)")
+    p.add_argument("--beat-block", help="beat and start blocks (default white_concrete)")
+    p.add_argument("--arm-block", help="arm blocks beside the note blocks (default light_gray_concrete)")
     p.add_argument("--transpose", type=int, default=0, help="semitones, not applied to drums")
     p.add_argument("--hz", type=int, choices=(10, 20), default=20, help="timing: 20 adds a second snake for odd game ticks")
     p.add_argument("--sustain", type=float, default=0.5, help="replay held wind/brass/synth notes every N seconds (0 = off)")
@@ -924,6 +963,7 @@ def main(argv=None):
     p.add_argument("--keep", type=span, help="keep only this range, in seconds, e.g. 4-30")
     p.add_argument("--cut", type=span, action="append", default=[], help="remove this section, e.g. 12.5-14 (repeatable)")
     a = p.parse_args(argv)
+    set_blocks(a.floor_block, a.beat_block, a.arm_block)
     if a.max_arm is None:
         a.max_arm = 4 if a.layout == "track" else 7
     if not 1 <= a.max_arm <= 13:
@@ -961,7 +1001,7 @@ def main(argv=None):
         t = b.track
         rep["track"] = (f"ride length {t['L']} blocks each way, {t['lanes']} lane{'s' if t['lanes'] != 1 else ''} "
                         f"({t['even']} even, {t['odd']} odd tick)")
-        if t["lanes"] * t["spacing"] + 3 > 45:
+        if t["far"] > 45:
             print("warning: the outer lanes are over 45 blocks from the track; note blocks that far are hard to hear")
     out = a.out or str(Path(a.midi).with_suffix(".schem"))
     size, _ = write_schem(b, out)
