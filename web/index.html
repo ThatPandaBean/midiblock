@@ -63,9 +63,9 @@
   .bp { position: relative }
   .bp > button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left }
   .bp > button::after { content: '▾'; margin-left: auto; color: #999 }
-  .sw { flex: none; width: 18px; height: 18px; border-radius: 4px; background: var(--c); box-shadow: inset 0 0 0 1px #0006, inset 0 2px 0 #ffffff22 }
+  .sw { flex: none; width: 18px; height: 18px; border-radius: 4px; background: var(--t, none) top / 100% auto, var(--c); image-rendering: pixelated; box-shadow: inset 0 0 0 1px #0006, inset 0 2px 0 #ffffff22 }
   .bp .grid { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); display: grid; grid-template-columns: repeat(auto-fill, minmax(30px, 1fr)); gap: 6px; padding: 8px; background: #18181c; border: 1px solid #444; border-radius: 10px; box-shadow: 0 8px 24px #000a }
-  .bp .grid button { aspect-ratio: 1; padding: 0; border-radius: 6px; border: 2px solid transparent; background: var(--c); box-shadow: inset 0 0 0 1px #0006 }
+  .bp .grid button { aspect-ratio: 1; padding: 0; border-radius: 6px; border: 2px solid transparent; background: var(--t, none) top / 100% auto, var(--c); image-rendering: pixelated; box-shadow: inset 0 0 0 1px #0006 }
   .bp .grid button:hover, .bp .grid button:focus-visible { border-color: #fff8; outline: none }
   .bp .grid button[aria-checked=true] { border-color: #e6739f; box-shadow: 0 0 0 2px #e6739f55 }
   .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; font-size: 12px; color: #bbb }
@@ -151,6 +151,9 @@
     <label>Beat blocks <select id="blkbeat"></select></label>
     <label>Arm blocks <select id="blkarm"></select></label>
     <small>Floor goes under all the redstone, so it's most of the build: cobblestone is the cheapest in survival. Beat blocks also make the start blocks. Instrument blocks under the note blocks can't change, since they set the sound.</small>
+    <div class="row"><button id="texbtn" type="button">Use my Minecraft textures</button><button id="texforget" type="button" hidden>Use colors</button></div>
+    <input id="jarfile" type="file" accept=".jar,.zip" hidden>
+    <small>Pick your game file (.minecraft/versions/26.3/26.3.jar) to see the real block textures here. It's read on your device and not uploaded; only the 32 small textures are kept in this browser.</small>
   </div></details>
 
   <details class="group" id="g-inst"><summary>Instruments</summary><div class="body">
@@ -364,19 +367,26 @@ $('example').onclick = () => {
 // ---------- settings ----------
 for (const id of ['hz', 'swap']) $(id).onchange = () => rebuild();
 // building block pickers: same safe list as the Python version
-// approximate in-game colors, for the swatches only
+// average colors of each block's top texture in Minecraft 26.3 (measured from the game's own textures)
 const BLOCK_COLORS = {
-  smooth_stone: '#a0a0a0', stone: '#7e7e7e', cobblestone: '#767676', stone_bricks: '#7a797a', polished_andesite: '#858786',
-  polished_diorite: '#c2c2c4', polished_granite: '#9a6b58', deepslate_bricks: '#474749', polished_deepslate: '#4a4a4d',
-  cobbled_deepslate: '#4e4e51', bricks: '#976154', mud_bricks: '#8a6b50', sandstone: '#d8cb9c', quartz_block: '#ebe5de',
-  white_concrete: '#cfd5d6', light_gray_concrete: '#7d7d73', gray_concrete: '#373a3e', black_concrete: '#08090e',
+  smooth_stone: '#9f9f9f', stone: '#7e7e7e', cobblestone: '#807f80', stone_bricks: '#7a7a7a', polished_andesite: '#848786',
+  polished_diorite: '#c1c1c3', polished_granite: '#9a6b59', deepslate_bricks: '#474747', polished_deepslate: '#484949',
+  cobbled_deepslate: '#4d4d51', bricks: '#976253', mud_bricks: '#89684f', sandstone: '#e0d6aa', quartz_block: '#ece6df',
+  white_concrete: '#cfd5d6', light_gray_concrete: '#7d7d73', gray_concrete: '#373a3e', black_concrete: '#080a0f',
   brown_concrete: '#603c20', red_concrete: '#8e2121', orange_concrete: '#e06101', yellow_concrete: '#f1af15',
-  lime_concrete: '#5ea918', green_concrete: '#495b24', cyan_concrete: '#157788', light_blue_concrete: '#2389c7',
-  blue_concrete: '#2c2e8f', purple_concrete: '#64209c', magenta_concrete: '#a9309f', pink_concrete: '#d5658e',
-  white_terracotta: '#d1b2a1', terracotta: '#985e43',
+  lime_concrete: '#5ea918', green_concrete: '#495b24', cyan_concrete: '#157788', light_blue_concrete: '#2489c7',
+  blue_concrete: '#2d2f8f', purple_concrete: '#64209c', magenta_concrete: '#a9309f', pink_concrete: '#d6658f',
+  white_terracotta: '#d2b2a1', terracotta: '#985e44',
 };
+// texture file for each block's top face; the real images are only read from the visitor's own game file
+const BLOCK_TEX = { sandstone: 'sandstone_top', quartz_block: 'quartz_block_top' };
+const TEX_KEY = 'midiblock-textures';
+let blockTex = {};
+try { blockTex = JSON.parse(localStorage.getItem(TEX_KEY) || '{}'); } catch { blockTex = {}; }
+const texCss = name => (blockTex[name] ? `url(${blockTex[name]})` : 'none');
 const nice = name => name.replace(/_/g, ' ');
 let openPicker = null;
+const refreshers = [];
 for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concrete'], ['blkarm', 'light_gray_concrete']]) {
   const sel = $(id);
   for (const name of M.DATA.build_blocks) sel.add(new Option(nice(name), name, false, name === def));
@@ -387,7 +397,7 @@ for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concre
   trigger.setAttribute('aria-haspopup', 'true');
   grid.className = 'grid'; grid.hidden = true; grid.setAttribute('role', 'radiogroup');
   const show = () => {
-    trigger.innerHTML = `<span class="sw" style="--c:${BLOCK_COLORS[sel.value]}"></span>${nice(sel.value)}`;
+    trigger.innerHTML = `<span class="sw" style="--c:${BLOCK_COLORS[sel.value]};--t:${texCss(sel.value)}"></span>${nice(sel.value)}`;
     for (const b of grid.children) b.setAttribute('aria-checked', String(b.dataset.v === sel.value));
   };
   for (const name of M.DATA.build_blocks) {
@@ -395,6 +405,7 @@ for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concre
     b.type = 'button'; b.dataset.v = name; b.title = nice(name);
     b.setAttribute('role', 'radio'); b.setAttribute('aria-label', nice(name));
     b.style.setProperty('--c', BLOCK_COLORS[name]);
+    b.style.setProperty('--t', texCss(name));
     b.onclick = e => { e.preventDefault(); sel.value = name; show(); close(); rebuild(); };
     grid.append(b);
   }
@@ -409,8 +420,59 @@ for (const [id, def] of [['blkfloor', 'smooth_stone'], ['blkbeat', 'white_concre
   wrap.append(trigger, grid);
   sel.after(wrap);
   show();
+  refreshers.push(() => { for (const b of grid.children) b.style.setProperty('--t', texCss(b.dataset.v)); show(); });
 }
 document.addEventListener('click', e => { if (openPicker && !e.target.closest('.bp')) openPicker(); });
+
+// "Use my Minecraft textures": read only the needed block textures out of the player's own game file (a zip)
+$('texbtn').onclick = () => $('jarfile').click();
+$('texforget').onclick = () => { blockTex = {}; localStorage.removeItem(TEX_KEY); refreshers.forEach(f => f()); showTexState(); };
+$('jarfile').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const found = await readJarTextures(file);
+    const n = Object.keys(found).length;
+    if (!n) throw new Error("no block textures in it. Pick the game file, for example .minecraft/versions/26.3/26.3.jar");
+    blockTex = found;
+    try { localStorage.setItem(TEX_KEY, JSON.stringify(found)); } catch { /* still shown for this visit */ }
+    refreshers.forEach(f => f());
+    status(`Loaded ${n} of ${M.DATA.build_blocks.length} block textures from ${file.name}.`);
+  } catch (err) { status('Could not read textures: ' + err.message, true); }
+  showTexState();
+};
+function showTexState() { $('texforget').hidden = !Object.keys(blockTex).length; }
+showTexState();
+
+async function readJarTextures(file) {
+  const bytesOf = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
+  const tailStart = Math.max(0, file.size - 65557), tail = await bytesOf(tailStart, file.size), tv = new DataView(tail.buffer);
+  let end = -1;
+  for (let i = tail.length - 22; i >= 0; i--) if (tv.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  if (end < 0) throw new Error("that isn't a .jar or .zip file.");
+  const cdSize = tv.getUint32(end + 12, true), cdOff = tv.getUint32(end + 16, true);
+  if (cdOff === 0xffffffff) throw new Error('that file is too big to read here.');
+  const cd = await bytesOf(cdOff, cdOff + cdSize), cv = new DataView(cd.buffer), dec = new TextDecoder();
+  const want = new Map(M.DATA.build_blocks.map(b => [`assets/minecraft/textures/block/${BLOCK_TEX[b] || b}.png`, b]));
+  const found = {};
+  for (let p = 0; p + 46 <= cd.length && cv.getUint32(p, true) === 0x02014b50;) {
+    const method = cv.getUint16(p + 10, true), size = cv.getUint32(p + 20, true), nlen = cv.getUint16(p + 28, true);
+    const name = dec.decode(cd.subarray(p + 46, p + 46 + nlen)), local = cv.getUint32(p + 42, true);
+    if (want.has(name) && (method === 0 || method === 8)) {
+      const lh = new DataView((await bytesOf(local, local + 30)).buffer);
+      const start = local + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+      let blob = file.slice(start, start + size);
+      if (method === 8) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+      const png = new Uint8Array(await blob.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
+      found[want.get(name)] = 'data:image/png;base64,' + btoa(bin);
+    }
+    p += 46 + nlen + cv.getUint16(p + 30, true) + cv.getUint16(p + 32, true);
+  }
+  return found;
+}
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && openPicker) openPicker(); });
 
 // sliders: paint the filled part of the track up to the handle
