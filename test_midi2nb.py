@@ -1,0 +1,216 @@
+"""Self-check: python test_midi2nb.py  (builds a test MIDI, lays it out, and checks the build)."""
+import gzip
+import struct
+import tempfile
+from pathlib import Path
+
+import mido
+
+import midi2nb as m
+
+
+def make_test_midi(path):
+    """Piano scale and chords, a 1-tick run, a trumpet line, drums, a long gap, an 18-note chord."""
+    mid = mido.MidiFile(ticks_per_beat=480)       # 120 bpm default: 1 beat = 0.5 s = 5 redstone ticks
+    tr = mido.MidiTrack()
+    mid.tracks.append(tr)
+    tr.append(mido.Message("program_change", channel=1, program=56))
+    events = []                                   # (beat, channel, pitch)
+    for i, p in enumerate([60, 62, 64, 65, 67, 69, 71, 72, 24, 108]):   # last two out of range
+        events.append((i, 0, p))
+    for i in range(10, 30, 2):
+        events += [(i, 0, p) for p in (48, 52, 55, 60, 64, 67)]
+        events += [(i + 1, 1, 60 + (i % 7))]
+        events += [(i, 9, 36), (i + 1, 9, 38), (i + 0.5, 9, 42)]
+    for i in range(20):                           # 0.1 s apart (beat/5)
+        events.append((30 + i / 5, 0, 72 + i % 12))
+    events += [(45 + 0.0, 0, p) for p in range(48, 66)]   # long gap, then a big chord
+    for i in range(46, 90):                       # long tail to force several snake turns
+        events.append((i * 0.4 + 30, 0, 60 + i % 12))
+    tr.append(mido.Message("program_change", channel=2, program=73))      # flute: held notes for sustain
+    events = [(b, c, p, 90) for b, c, p in events]
+    for i in range(4):                            # 3-beat (1.5 s) notes with real note-offs
+        events += [(70 + 4 * i, 2, 72 + i, 100), (73 + 4 * i, 2, 72 + i, 0)]
+    events.sort()
+    t_prev = 0
+    for beat, ch, p, vel in events:
+        t = round(beat * 480)
+        tr.append(mido.Message("note_on", channel=ch, note=p, velocity=vel, time=t - t_prev))
+        t_prev = t
+    tr.append(mido.Message("note_off", channel=0, note=60, velocity=0, time=480))
+    mid.save(path)
+
+
+def read_schem(path):
+    raw = gzip.decompress(Path(path).read_bytes())
+    pos = 0
+
+    def take(fmt):
+        nonlocal pos
+        v = struct.unpack_from(fmt, raw, pos)
+        pos += struct.calcsize(fmt)
+        return v[0]
+
+    def string():
+        nonlocal pos
+        n = take(">H")
+        pos += n
+        return raw[pos - n:pos].decode()
+
+    def payload(t):
+        nonlocal pos
+        if t == 2: return take(">H")
+        if t == 3: return take(">i")
+        if t == 7:
+            n = take(">i"); pos += n; return raw[pos - n:pos]
+        if t == 8: return string()
+        if t == 11: return [take(">i") for _ in range(take(">i"))]
+        if t == 10:
+            out = {}
+            while (tt := take(">b")) != 0:
+                name = string()          # read the name before the value
+                out[name] = payload(tt)
+            return out
+        raise ValueError(t)
+
+    assert take(">b") == 10 and string() == ""
+    s = payload(10)["Schematic"]
+    assert s["Version"] == 3 and s["DataVersion"] == m.DATA["data_version"]
+    pal = {v: k for k, v in s["Blocks"]["Palette"].items()}
+    w, h, l = s["Width"], s["Height"], s["Length"]
+    data, i, out = s["Blocks"]["Data"], 0, {}
+    for idx in range(w * h * l):
+        v = shift = 0
+        while True:
+            byte = data[i]; i += 1
+            v |= (byte & 0x7F) << shift; shift += 7
+            if byte < 0x80: break
+        if pal[v] != "minecraft:air":
+            out[(idx % w, idx // (w * l), (idx // w) % l)] = pal[v][len("minecraft:"):]
+    assert i == len(data)
+    return out
+
+
+def run_checks(b, steps):
+    bl = b.blocks
+    # 1. timing: summing the placed repeaters (plus the gadget), every note block fires a fixed
+    #    time before its place in the song, so relative timing is exact
+    assert set(b.fire) == set(b.note_gt) == {p for p, s in bl.items() if s.startswith("note_block")}
+    offsets = {b.fire[p] - b.note_gt[p] for p in b.fire}
+    assert len(offsets) == 1, sorted(offsets)
+    # 2. every note block: right instrument block under it, air above, powered only by its own arm
+    notes = 0
+    for (x, y, z), s in bl.items():
+        if not s.startswith("note_block"):
+            continue
+        notes += 1
+        inst = s.split("instrument=")[1].split(",")[0]
+        assert bl.get((x, y - 1, z)) == m.INSTR[inst]["block"], (x, y, z)
+        assert (x, y + 1, z) not in bl, f"block above note at {(x, y, z)}"
+        side = [bl.get((x + dx, y, z + dz)) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        assert side.count(m.ARM) == 1, (x, y, z, side)
+        assert all(n in (None, m.ARM) or n.startswith("note_block") for n in side), (x, y, z, side)
+    assert notes == sum(len(v) for v in steps.values())
+    # 3. no two dust pieces touch unless they are meant to connect (dust always joins neighbours)
+    for (x, y, z), s in bl.items():
+        if s.startswith("redstone_wire"):
+            for (dx, dz), name in m.DIRS.items():
+                n = bl.get((x + dx, y, z + dz), "")
+                if n.startswith("redstone_wire"):
+                    assert f"{name}=side" in s, f"stray dust contact at {(x, y, z)}"
+    # 4. nothing falls: blocks under every sand block
+    for (x, y, z), s in bl.items():
+        if s == "sand":
+            assert (x, y - 1, z) in bl
+    return notes
+
+
+if __name__ == "__main__":
+    assert m.fit("harp", 24) == (6, True) and m.fit("harp", 66) == (12, False)
+    assert m.place_pitch("harp", 40) == ("bass", 10, "swapped instrument")      # below guitar too, so bass
+    assert m.place_pitch("harp", 24) == ("harp", 6, "octave-shifted")          # nothing covers C1
+    assert m.place_pitch("harp", 40, swap=False) == ("harp", 10, "octave-shifted")
+    snapped = m.snap_chords([(1.00, 2, 60, .5), (1.04, 2, 64, .5), (1.07, 2, 67, .5), (1.50, 2, 72, .5)], 0.06)
+    assert [n[0] for n in snapped] == [1.00, 1.00, 1.07, 1.50], snapped     # 1.07 is 70 ms after the group's start
+    s = {0: {("harp", 1): 90, ("harp", 2): 40, ("bass", 3): 45.0}}
+    assert m.budget(s, 2) == 1 and s[0] == {("harp", 1): 90, ("bass", 3): 45.0}
+    with tempfile.TemporaryDirectory() as tmp:
+        mid = Path(tmp, "t.mid")
+        make_test_midi(mid)
+        # cutting: a note held into a cut ends where the cut starts, one inside it is dropped with its
+        # note-off, and later notes move earlier by the cut's length
+        M = mido.Message
+        song = [M("note_on", note=60, velocity=90, time=0), M("note_on", note=62, velocity=90, time=4.5),
+                M("note_off", note=62, time=0.3), M("note_off", note=60, time=0.2),
+                M("note_on", note=64, velocity=90, time=2), M("note_off", note=64, time=1)]
+        out, t = [], 0.0
+        for msg in m.cut_messages(song, 0, 100, [(4, 6)]):
+            t += msg.time
+            out.append((msg.type, msg.note, round(t, 6)))
+        assert out == [("note_on", 60, 0), ("note_off", 60, 4), ("note_on", 64, 5), ("note_off", 64, 6)], out
+        t, starts = 0.0, []
+        for msg in mido.MidiFile(mid):
+            t += msg.time
+            if msg.type == "note_on" and msg.velocity:
+                starts.append(t)
+        keep, cuts = (4.0, 30.0), [(10.0, 12.0), (20.0, 21.5)]
+        expect = sum(1 for s in starts if keep[0] <= s <= keep[1] and not any(x <= s < y for x, y in cuts))
+        steps, rep = m.read_notes(mid, {}, hz=20, keep=keep, cuts=cuts)
+        assert rep["notes"] == expect, (rep["notes"], expect)
+        assert (max(steps) - min(steps)) / 20 <= 30 - 4 - 3.5, max(steps)
+        print(f"ok cut: {expect} of {len(starts)} notes kept, song shortened to {max(steps) / 20:.2f} s")
+        for hz, sustain in ((10, 0), (20, 0.5)):
+            steps, rep = m.read_notes(mid, {}, hz=hz, sustain=sustain)
+            assert rep["octave-shifted"] >= 2 and rep["swapped instrument"] >= 1, rep
+            assert (rep["sustain repeats"] >= 8) == bool(sustain), rep
+            m.budget(steps, 28)
+            b = m.build_song(steps, hz, row=32, max_arm=7)
+            n = run_checks(b, steps)
+            out = Path(tmp, "t.schem")
+            (w, h, l), mn = m.write_schem(b, out)
+            back = read_schem(out)
+            assert back == {(x - mn[0], y - mn[1], z - mn[2]): s for (x, y, z), s in b.blocks.items()}
+            assert len(m.mcfunction(b).splitlines()) == len(b.blocks) + 3
+            assert sum(m.materials(b).values()) == len(b.blocks)
+            rows = len({z for (x, y, z), s in b.blocks.items() if s == m.STEP})
+            assert rows >= 3, rows
+            snakes = 2 if any(s.startswith("sticky_piston") for s in b.blocks.values()) else 1
+            assert snakes == (2 if hz == 20 else 1)
+            print(f"ok {hz} Hz: {len(steps)} beats, {n} note blocks, {snakes} snake(s), {rows} rows, {w}x{h}x{l}")
+        # track layout: exact timing, and every note sits next to where the cart is when it plays
+        for hz in (10, 20):
+            steps, rep = m.read_notes(mid, {}, hz=hz, sustain=0.5)
+            b = m.build_track(steps, hz, 4)
+            run_checks(b, steps)
+            L = b.track["L"]
+            far = max(abs(x + 0.5 - m.cart_pos(f, L)[0]) for (x, y, z), f in b.fire.items())
+            assert far <= 3.1, far
+            assert all((z > 0) == (m.cart_pos(f, L)[1] > 0) for (x, y, z), f in b.fire.items())
+            assert any(s.startswith("sticky_piston") for s in b.blocks.values()) == (b.track["odd"] > 0)
+            print(f"ok track {hz} Hz: {len(b.fire)} note blocks, {b.track['lanes']} lanes, ride {L} blocks each way, "
+                  f"notes within {far:.1f} blocks of the cart")
+        # audio detection (needs ffmpeg and onnxruntime; downloads the model once): a C major scale as a WAV
+        import importlib.util, shutil, math, struct, wave
+        if shutil.which("ffmpeg") and importlib.util.find_spec("onnxruntime"):
+            sr, buf = 22050, [0.0] * int(3.6 * 22050)
+            for i, p in enumerate([60, 62, 64, 65, 67, 69, 71, 72]):
+                f = 440 * 2 ** ((p - 69) / 12)
+                for k in range(int(0.35 * sr)):
+                    t = k / sr
+                    buf[int(i * 0.4 * sr) + k] += 0.25 * min(1, t / 0.01) * math.exp(-3 * t) * (
+                        math.sin(2 * math.pi * f * t) + 0.5 * math.sin(4 * math.pi * f * t))
+            wav = Path(tmp, "scale.wav")
+            with wave.open(str(wav), "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+                w.writeframes(b"".join(struct.pack("<h", int(v * 20000)) for v in buf))
+            msgs, found, kept = m.detect_audio(wav)
+            got, t = [], 0.0
+            for msg in msgs:
+                t += msg.time
+                if msg.type == "note_on":
+                    got.append((round(t, 1), msg.note))
+            assert [n for _, n in got] == [60, 62, 64, 65, 67, 69, 71, 72], got
+            assert all(abs(t - 0.4 * i) <= 0.05 for i, (t, _) in enumerate(got)), got
+            print(f"ok detection: {len(got)} scale notes found at the right times")
+        else:
+            print("skipped detection check: needs ffmpeg and onnxruntime")

@@ -1,0 +1,678 @@
+// MidiBlock core: a line-for-line port of ../midi2nb.py (the version tested in a real 26.3 server).
+// Classic script so index.html works when opened straight from disk. test.mjs checks it matches Python.
+(function (g) {
+'use strict';
+// Copy of ../nbdata.json. test.mjs fails if the two drift apart.
+const DATA = {
+  data_version: 5023,
+  instruments: {
+    harp: { block: 'dirt', low: 54 },
+    bass: { block: 'oak_planks', low: 30 },
+    basedrum: { block: 'stone', low: null, note: 6 },
+    snare: { block: 'sand', low: null, note: 12, falls: true },
+    hat: { block: 'glass', low: null, note: 18 },
+    bell: { block: 'gold_block', low: 78 },
+    flute: { block: 'clay', low: 66 },
+    chime: { block: 'packed_ice', low: 78 },
+    guitar: { block: 'white_wool', low: 42 },
+    xylophone: { block: 'bone_block[axis=y]', low: 78 },
+    iron_xylophone: { block: 'iron_block', low: 54 },
+    cow_bell: { block: 'soul_sand', low: 66 },
+    didgeridoo: { block: 'pumpkin', low: 30 },
+    bit: { block: 'emerald_block', low: 54 },
+    banjo: { block: 'hay_block[axis=y]', low: 54 },
+    pling: { block: 'glowstone', low: 54 },
+    trumpet: { block: 'waxed_copper_block', low: 54 },
+    trumpet_exposed: { block: 'waxed_exposed_copper', low: 54 },
+    trumpet_weathered: { block: 'waxed_weathered_copper', low: 42 },
+    trumpet_oxidized: { block: 'waxed_oxidized_copper', low: 42 },
+  },
+  programs: [
+    [0, 7, 'harp'], [8, 9, 'bell'], [10, 10, 'chime'], [11, 11, 'iron_xylophone'],
+    [12, 13, 'xylophone'], [14, 14, 'bell'], [15, 15, 'banjo'], [16, 23, 'bit'],
+    [24, 31, 'guitar'], [32, 39, 'bass'], [40, 41, 'flute'], [42, 42, 'guitar'],
+    [43, 43, 'bass'], [44, 46, 'harp'], [47, 47, 'basedrum'], [48, 54, 'flute'],
+    [55, 55, 'bit'], [56, 56, 'trumpet'], [57, 57, 'trumpet_weathered'],
+    [58, 58, 'trumpet_oxidized'], [59, 59, 'trumpet_exposed'], [60, 63, 'trumpet'],
+    [64, 70, 'flute'], [71, 71, 'bit'], [72, 79, 'flute'], [80, 87, 'bit'],
+    [88, 103, 'pling'], [104, 107, 'banjo'], [108, 108, 'chime'], [109, 109, 'didgeridoo'],
+    [110, 111, 'flute'], [112, 112, 'bell'], [113, 113, 'cow_bell'],
+    [114, 114, 'iron_xylophone'], [115, 119, 'basedrum'], [120, 127, 'off'],
+  ],
+  drums: [
+    [35, 36, 'basedrum', 4], [37, 37, 'snare', 16], [38, 38, 'snare', 12],
+    [39, 39, 'snare', 20], [40, 40, 'snare', 12], [41, 41, 'basedrum', 8],
+    [42, 42, 'hat', 18], [43, 43, 'basedrum', 10], [44, 44, 'hat', 14],
+    [45, 45, 'basedrum', 12], [46, 46, 'hat', 22], [47, 47, 'basedrum', 14],
+    [48, 48, 'basedrum', 16], [49, 49, 'hat', 24], [50, 50, 'basedrum', 18],
+    [51, 51, 'hat', 20], [52, 52, 'hat', 24], [53, 53, 'hat', 20],
+    [54, 54, 'hat', 22], [55, 55, 'hat', 24], [56, 56, 'cow_bell', 12],
+    [57, 57, 'hat', 24], [59, 59, 'hat', 20],
+  ],
+  drum_default: ['hat', 16],
+  swap: {
+    harp: ['guitar', 'bass', 'bell'], pling: ['guitar', 'bass', 'chime'], banjo: ['guitar', 'bass'],
+    guitar: ['bass', 'harp', 'bell'], bass: ['guitar', 'harp'], didgeridoo: ['trumpet_weathered', 'trumpet'],
+    bell: ['iron_xylophone', 'harp'], chime: ['flute', 'harp'], xylophone: ['iron_xylophone'],
+    iron_xylophone: ['xylophone', 'guitar', 'bass'], flute: ['bit', 'harp', 'chime'], bit: ['bass', 'flute'],
+    trumpet: ['trumpet_weathered', 'didgeridoo', 'flute'], trumpet_exposed: ['trumpet_oxidized', 'didgeridoo', 'flute'],
+    trumpet_weathered: ['didgeridoo', 'trumpet'], trumpet_oxidized: ['didgeridoo', 'trumpet_exposed'],
+  },
+  sustained: ['flute', 'didgeridoo', 'bit', 'trumpet', 'trumpet_exposed', 'trumpet_weathered', 'trumpet_oxidized'],
+};
+const INSTR = DATA.instruments, INSTR_ORDER = Object.keys(INSTR);
+const FLOOR = 'smooth_stone', STEP = 'white_concrete', ARM = 'light_gray_concrete', START = 'white_concrete';
+const DIRS = { '1,0': 'east', '-1,0': 'west', '0,1': 'south', '0,-1': 'north' };
+const dirName = d => DIRS[d[0] + ',' + d[1]];
+
+// Python's round(): halves go to the even number, so ticks match the Python version exactly.
+function pyRound(x) {
+  const f = Math.floor(x), r = x - f;
+  return r > 0.5 ? f + 1 : r < 0.5 ? f : (f % 2 === 0 ? f : f + 1);
+}
+
+// ---------- MIDI file -> messages with times in seconds (same order and float math as mido) ----------
+
+function parseMidi(buf) {
+  const bad = () => { throw new Error('this is not a MIDI file, or it is damaged.'); };
+  if (buf.length < 14 || String.fromCharCode(...buf.subarray(0, 4)) !== 'MThd') bad();
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const format = dv.getUint16(8), tpb = dv.getInt16(12);
+  if (format === 2) throw new Error('MIDI format 2 (separate songs in one file) is not supported.');
+  if (tpb <= 0) throw new Error('this MIDI file uses SMPTE timing, which is not supported.');
+  let p = 8 + dv.getUint32(4);
+  const all = [];                                       // every message of every track, track by track
+  while (p + 8 <= buf.length) {
+    const id = String.fromCharCode(...buf.subarray(p, p + 4)), len = dv.getUint32(p + 4);
+    p += 8;
+    const end = Math.min(p + len, buf.length);
+    if (id !== 'MTrk') { p = end; continue; }
+    let tick = 0, running = 0;                           // running status: only channel messages set it (as mido)
+    const byte = () => (p < end ? buf[p++] : bad());
+    const vlq = () => { let v = 0, b; do { b = byte(); v = v * 128 + (b & 127); } while (b & 128); return v; };
+    while (p < end) {
+      tick += vlq();
+      let status = running;
+      if (buf[p] & 0x80) status = byte(); else if (!running) bad();
+      if (status === 0xFF) {
+        const type = byte(), l = vlq();
+        if (p + l > end) bad();
+        if (type === 0x51 && l >= 3) all.push({ tick, type: 'set_tempo', tempo: (buf[p] << 16) | (buf[p + 1] << 8) | buf[p + 2] });
+        else all.push({ tick, type: type === 0x2F ? 'end_of_track' : 'meta' });
+        p += l;
+      } else if (status === 0xF0 || status === 0xF7) {
+        const l = vlq(); p += l;
+        all.push({ tick, type: 'sysex' });
+      } else if (status >= 0xF0) {
+        bad();
+      } else {
+        running = status;
+        const kind = status & 0xF0, channel = status & 0x0F;
+        const a = byte(), b = kind === 0xC0 || kind === 0xD0 ? 0 : byte();
+        if (kind === 0x90) all.push({ tick, type: 'note_on', channel, note: a, velocity: b });
+        else if (kind === 0x80) all.push({ tick, type: 'note_off', channel, note: a });
+        else if (kind === 0xC0) all.push({ tick, type: 'program_change', channel, program: a });
+        else all.push({ tick, type: 'other' });
+      }
+    }
+    p = end;
+  }
+  // mido.merge_tracks: stable sort by absolute tick, then drop all but the last end_of_track,
+  // adding the dropped message's delta onto the next one
+  all.sort((x, y) => x.tick - y.tick);
+  const msgs = [];
+  let prev = 0, carry = 0;
+  for (const m of all) {
+    const delta = m.tick - prev; prev = m.tick;
+    if (m.type === 'end_of_track') { carry += delta; continue; }
+    msgs.push({ ...m, delta: delta + carry }); carry = 0;
+  }
+  // mido.MidiFile.__iter__: delta ticks -> seconds with the tempo in force before the message
+  let tempo = 500000;
+  for (const m of msgs) {
+    m.time = m.delta > 0 ? m.delta * (tempo * 1e-6 / tpb) : 0;
+    if (m.type === 'set_tempo') tempo = m.tempo;
+  }
+  return msgs;
+}
+
+// ---------- messages -> note block steps ----------
+
+function fit(inst, pitch) {
+  let n = pitch - INSTR[inst].low;
+  const shifted = !(n >= 0 && n <= 24);
+  while (n < 0) n += 12;
+  while (n > 24) n -= 12;
+  return [n, shifted];
+}
+
+// [instrument, note, how]: how is null, 'swapped instrument' or 'octave-shifted'
+function placePitch(inst, pitch, swap = true) {
+  const n = pitch - INSTR[inst].low;
+  if (n >= 0 && n <= 24) return [inst, n, null];
+  const chain = swap === true ? DATA.swap[inst] : swap ? swap[inst] : null;   // swap may be a custom table
+  for (const alt of chain || []) {
+    const m = pitch - INSTR[alt].low;
+    if (m >= 0 && m <= 24) return [alt, m, 'swapped instrument'];
+  }
+  return [inst, fit(inst, pitch)[0], 'octave-shifted'];
+}
+
+function autoInstrument(channel, program) {
+  if (channel === 9) return 'drums';
+  return DATA.programs.find(([lo, hi]) => lo <= program && program <= hi)[2];
+}
+
+// rules: { ch3: 'banjo', prog57: 'trumpet', ch10: 'off' } like the Python overrides file (1-based).
+// steps: Map(tick of 1/hz s -> Map('inst|note' -> [inst, note, priority]))
+function readNotes(msgs, rules = {}, transpose = 0, hz = 10, sustain = 0, swap = true, dropDoubled = false) {
+  const prog = new Array(16).fill(0);
+  const rep = {};
+  const add1 = (k, v = 1) => { rep[k] = (rep[k] || 0) + v; };
+  const channels = new Map();                           // channel -> first program heard, for the UI
+  const held = new Map(), hits = [];                    // hits: [start s, end s, inst, note, velocity]
+  let t = 0;
+  for (const msg of msgs) {
+    t += msg.time;
+    if (msg.type === 'program_change') prog[msg.channel] = msg.program;
+    if (msg.type === 'note_off' || (msg.type === 'note_on' && msg.velocity === 0)) {
+      const q = held.get(msg.channel + ',' + msg.note);
+      if (q && q.length) hits[q.shift()][1] = t;
+      continue;
+    }
+    if (msg.type !== 'note_on') continue;
+    const ch = msg.channel;
+    if (!channels.has(ch)) channels.set(ch, prog[ch]);
+    let inst = rules['ch' + (ch + 1)] || rules['prog' + (prog[ch] + 1)] || null, note, how = null;
+    if (inst === null && ch === 9) {
+      [inst, note] = DATA.drum_default;
+      for (const [lo, hi, i, n] of DATA.drums) if (lo <= msg.note && msg.note <= hi) { inst = i; note = n; }
+    } else {
+      if (inst === null) inst = DATA.programs.find(([lo, hi]) => lo <= prog[ch] && prog[ch] <= hi)[2];
+      if (inst === 'off') { add1('dropped (off)'); continue; }
+      if (INSTR[inst].low === null) note = INSTR[inst].note;
+      else { [inst, note, how] = placePitch(inst, msg.note + transpose, swap); if (how) add1(how); }
+    }
+    add1('notes');
+    const key = ch + ',' + msg.note;
+    if (!held.has(key)) held.set(key, []);
+    held.get(key).push(hits.length);
+    hits.push([t, t, inst, note, msg.velocity, how === 'octave-shifted']);
+  }
+  let kept = hits;
+  if (dropDoubled) {                                    // a folded note is left out while the same note sounds unmoved
+    const sounding = new Map();
+    for (const h of hits) if (!h[5]) { const k = h[2] + '|' + h[3]; if (!sounding.has(k)) sounding.set(k, []); sounding.get(k).push([h[0], h[1]]); }
+    kept = hits.filter(h => !h[5] || !(sounding.get(h[2] + '|' + h[3]) || []).some(([a, b]) => a <= h[0] && h[0] <= Math.max(a, b)));
+    if (kept.length < hits.length) rep['dropped (doubled after folding)'] = hits.length - kept.length;
+  }
+  const steps = new Map();
+  const add = (when, inst, note, prio) => {
+    const tick = pyRound(when * hz), key = inst + '|' + note;
+    if (!steps.has(tick)) steps.set(tick, new Map());
+    const s = steps.get(tick);
+    if (s.has(key)) add1('merged (same tick, same note)');
+    s.set(key, [inst, note, Math.max(prio, s.has(key) ? s.get(key)[2] : 0)]);
+  };
+  for (const [start, end, inst, note, vel] of kept) {
+    add(start, inst, note, vel);
+    if (sustain > 0 && DATA.sustained.includes(inst)) {
+      for (let k = 1; start + k * sustain < end - 0.05; k++) { add(start + k * sustain, inst, note, vel / 2); add1('sustain repeats'); }
+    }
+  }
+  return { steps, rep, channels };
+}
+
+const noteOrder = (p, q) => INSTR_ORDER.indexOf(p[0]) - INSTR_ORDER.indexOf(q[0]) || p[1] - q[1];
+
+// keep at most cap notes per beat, quietest dropped first; returns how many were dropped
+function budget(steps, cap) {
+  let dropped = 0;
+  for (const [tick, notes] of steps) {
+    if (notes.size <= cap) continue;
+    const keep = [...notes].sort((a, b) => b[1][2] - a[1][2] || noteOrder(a[1], b[1])).slice(0, cap);
+    dropped += notes.size - cap;
+    steps.set(tick, new Map(keep));
+  }
+  return dropped;
+}
+
+// ---------- cutting: keep [a, b] seconds, remove the sections in cuts, close the gaps (same as midi2nb.cut) ----------
+
+function cutter(a, b, cuts) {
+  const inside = cuts.map(([x, y]) => [Math.max(x, a), Math.min(y, b)]).filter(([x, y]) => y > x).sort((p, q) => p[0] - q[0]);
+  const isOut = t => t < a || t > b || inside.some(([x, y]) => t >= x && t < y);
+  const time = t => {                                  // original time -> time in the cut song
+    t = Math.min(Math.max(t, a), b);
+    let out = t - a;
+    for (const [x, y] of inside) { if (t >= y) out -= y - x; else if (t > x) out -= t - x; }
+    return out;
+  };
+  // the same messages, notes in the removed parts left out (with their note-offs), times moved to close the gaps
+  const apply = list => {
+    const kept = [], open = new Map();                 // channel,note -> queue of "was its note-on kept?"
+    let t = 0;
+    for (const m of list) {
+      t += m.time;
+      const key = m.channel + ',' + m.note;
+      if (m.type === 'note_on' && m.velocity > 0) {
+        const keep = !isOut(t);
+        if (!open.has(key)) open.set(key, []);
+        open.get(key).push(keep);
+        if (keep) kept.push([time(t), m]);
+      } else if (m.type === 'note_off' || m.type === 'note_on') {
+        if ((open.get(key) || []).shift()) kept.push([time(t), m]);
+      } else kept.push([time(t), m]);                  // program and tempo changes stay
+    }
+    kept.sort((p, q) => p[0] - q[0]);                  // stable, so same-time order is kept
+    let prev = 0;
+    const out = kept.map(([at, m]) => { const r = { ...m, time: at - prev }; prev = at; return r; });
+    out.detected = list.detected;
+    return out;
+  };
+  return { inside, isOut, time, apply };
+}
+
+// ---------- layout ----------
+
+class Build {
+  constructor() { this.blocks = new Map(); this.fire = new Map(); this.noteGt = new Map(); this.stepOf = new Map(); }
+  put(x, y, z, state) {
+    const k = x + ',' + y + ',' + z, old = this.blocks.get(k);
+    if (old !== undefined && old !== state) throw new Error(`layout bug: ${k} is ${old}, tried ${state}`);
+    this.blocks.set(k, state);
+  }
+}
+
+function wire(...dirs) {
+  const sides = new Set(dirs.map(dirName));
+  if (sides.size === 1) sides.add(dirName([-dirs[0][0], -dirs[0][1]]));   // one connection draws as a line
+  return 'redstone_wire[' + ['east', 'north', 'south', 'west'].map(s => `${s}=${sides.has(s) ? 'side' : 'none'}`).join(',') + ',power=0]';
+}
+
+function fill(cells, d) {
+  const n = cells.length;
+  const straight = cells.map(c => c[2][0] === c[3][0] && c[2][1] === c[3][1]);
+  if (!straight[n - 1]) return null;
+  const rep = new Set([n - 1]);
+  let run = 0;
+  for (let i = 0; i < n - 1; i++) {
+    if (straight[i] && run >= 14) { rep.add(i); run = 0; } else run += 1;   // signal fades after 15 dust
+    if (run > 15) return null;
+  }
+  const spare = [];
+  for (let i = n - 2; i >= 0; i--) if (straight[i] && !rep.has(i)) spare.push(i);
+  while (4 * rep.size < d) {
+    if (!spare.length) return null;
+    rep.add(spare.shift());
+  }
+  if (rep.size > d) return null;
+  const order = [...rep].sort((a, b) => a - b), delays = new Map();
+  order.forEach((i, k) => delays.set(i, Math.floor(d / order.length) + (k < d % order.length ? 1 : 0)));
+  return cells.map((c, i) => [...c, delays.get(i) || 0]);
+}
+
+function placePath(b, cells) {
+  for (const [x, z, din, dout, delay] of cells) {
+    b.put(x, 0, z, FLOOR);
+    if (delay) b.put(x, 1, z, `repeater[delay=${delay},facing=${dirName([-dout[0], -dout[1]])},locked=false,powered=false]`);
+    else b.put(x, 1, z, wire([-din[0], -din[1]], dout));
+  }
+}
+
+function placeStep(b, x, z, notes, maxArm, tick, fire) {
+  b.put(x, 0, z, FLOOR);
+  b.put(x, 1, z, STEP);
+  notes = [...notes].sort(noteOrder);
+  const cap = 2 * maxArm;
+  if (notes.length > 2 * cap) throw new Error(`${notes.length} notes in one beat, but one beat holds ${2 * cap} with arm length ${maxArm}. Raise the arm length or thin out the MIDI.`);
+  for (const [side, chunk] of [[1, notes.slice(0, cap)], [-1, notes.slice(cap)]]) {
+    if (!chunk.length) continue;
+    const cells = 1 + Math.ceil(chunk.length / 2);     // first arm cell is a spacer, no notes
+    for (let k = 1; k <= cells; k++) {
+      b.put(x, 0, z + side * k, ARM);
+      b.put(x, 1, z + side * k, wire([0, -side]));
+    }
+    chunk.forEach(([inst, note], i) => {
+      const az = z + side * (2 + Math.floor(i / 2)), nx = x + (i % 2 === 0 ? 1 : -1);
+      b.put(nx, 0, az, `note_block[instrument=${inst},note=${note},powered=false]`);
+      b.fire.set(nx + ',0,' + az, fire);
+      b.stepOf.set(nx + ',0,' + az, tick);
+      b.put(nx, -1, az, INSTR[inst].block);
+      if (INSTR[inst].falls) b.put(nx, -2, az, FLOOR);
+    });
+  }
+}
+
+// One snake. steps: Map(redstone tick -> [[inst, note], ...]). The start block is powered at redstone tick `start`.
+function layout(steps, row = 32, maxArm = 7, start = null, button = true) {
+  if (!steps.size) throw new Error('no notes found in the MIDI file.');
+  const b = new Build();
+  const pitch = 2 * (maxArm + 1) + 3;                 // z distance between snake rows
+  b.put(0, 0, 0, FLOOR); b.put(0, 1, 0, START);
+  if (button) b.put(0, 2, 0, 'stone_button[face=floor,facing=east,powered=false]');
+  let x = 0, z = 0, dx = 1, rowX0 = 0, cum = 0;
+  const ticks = [...steps.keys()].sort((a, c) => a - c);
+  let prev = start === null ? ticks[0] - 1 : start;
+  for (const tick of ticks) {
+    const d = tick - prev;
+    prev = tick;
+    let path = null;
+    if (Math.abs(x - rowX0) >= row) {                // time to turn
+      const xc = x + 4 * dx, cells = [];
+      for (const i of [1, 2, 3]) cells.push([x + dx * i, z, [dx, 0], [dx, 0]]);
+      cells.push([xc, z, [dx, 0], [0, 1]]);
+      for (let i = 1; i < pitch; i++) cells.push([xc, z + i, [0, 1], [0, 1]]);
+      cells.push([xc, z + pitch, [0, 1], [-dx, 0]]);
+      for (const i of [1, 2, 3]) cells.push([xc - dx * i, z + pitch, [-dx, 0], [-dx, 0]]);
+      path = fill(cells, d);
+      if (path) { z += pitch; dx = -dx; rowX0 = x; }
+      else if (Math.abs(x - rowX0) > 4 * row) throw new Error(`no pause of 0.2 s or more to turn the snake about ${(tick / 10).toFixed(1)} s in. Try a longer row.`);
+    }
+    if (!path) {
+      const m = Math.max(2, Math.ceil(d / 4)), cells = [];
+      for (let i = 1; i <= m; i++) cells.push([x + dx * i, z, [dx, 0], [dx, 0]]);
+      path = fill(cells, d);
+      x += dx * (m + 1);
+    }
+    placePath(b, path);
+    for (const c of path) cum += c[4];
+    placeStep(b, x, z, steps.get(tick), maxArm, tick, 2 * cum);
+  }
+  return b;
+}
+
+const SWAP_DIR = { east: 'west', west: 'east', north: 'south', south: 'north' };
+function rot180(state) {
+  if (state.startsWith('redstone_wire')) {
+    const props = {};
+    for (const p of state.slice(state.indexOf('[') + 1, -1).split(',')) { const [k, v] = p.split('='); props[SWAP_DIR[k] || k] = v; }
+    return 'redstone_wire[' + ['east', 'north', 'south', 'west'].map(k => `${k}=${props[k]}`).join(',') + `,power=${props.power}]`;
+  }
+  return state.replace(/facing=(\w+)/g, (_, d) => 'facing=' + (SWAP_DIR[d] || d));
+}
+
+// odd-delay starter (see ../midi2nb.py gadget): input is the powered block at (ox,1,oz); it powers (ox-2,1,oz-6),
+// or (ox-2,1,oz+6) when flipped to extend toward +z
+function gadget(b, ox = 0, oz = 0, flip = false) {
+  const put = (x, y, z, state) => {
+    if (flip) state = state.replace(/facing=(north|south)/, (_, d) => 'facing=' + SWAP_DIR[d]);
+    b.put(ox + x, y, oz + (flip ? -z : z), state);
+  };
+  for (const [x, z] of [[-1, 0], [-2, 0], [-2, -1], [-2, -2], [-2, -3], [-2, -4], [-2, -5], [0, -1], [0, -2], [0, -3], [0, -4], [-1, -5]]) put(x, 0, z, FLOOR);
+  put(-1, 1, 0, 'repeater[delay=2,facing=east,locked=false,powered=false]');
+  put(-2, 1, 0, 'sticky_piston[facing=north,extended=false]');
+  put(-2, 1, -1, 'oak_log[axis=y]');
+  put(-2, 1, -3, 'oak_leaves[distance=7,persistent=true,waterlogged=false]');
+  put(-2, 1, -4, 'observer[facing=south,powered=false]');
+  put(-2, 1, -5, 'repeater[delay=1,facing=south,locked=true,powered=false]');
+  for (const z of [-1, -2, -3]) put(0, 1, z, 'redstone_wire[east=none,north=side,south=side,west=none,power=0]');
+  put(0, 1, -4, 'stone');
+  put(0, 1, -5, 'redstone_wall_torch[facing=north,lit=true]');
+  put(-1, 1, -5, 'repeater[delay=1,facing=east,locked=false,powered=true]');
+}
+
+const GADGET_GT = 11, SONG_OFFSET = 12;
+const notesOf = m => [...m.values()].map(([i, n]) => [i, n]);
+
+// steps keyed by ticks of 1/hz s -> a Build whose note blocks all play at the right time
+function buildSong(steps, hz = 20, row = 32, maxArm = 7) {
+  if (!steps.size) throw new Error('no notes found in the MIDI file.');
+  const t0 = Math.min(...steps.keys()), scale = 20 / hz;
+  const rel = new Map([...steps].map(([t, v]) => [(t - t0) * scale, notesOf(v)]));
+  const odd = [...rel].filter(([g]) => g % 2), even = [...rel].filter(([g]) => !(g % 2));
+  if (!odd.length) {
+    const b = layout(new Map([...rel].map(([g, v]) => [Math.floor(g / 2) + 1, v])), row, maxArm, 0);
+    for (const [p, k] of b.stepOf) b.noteGt.set(p, (k - 1) * 2);
+    return b;
+  }
+  const b = layout(new Map(even.map(([g, v]) => [(SONG_OFFSET + g) / 2, v])), row, maxArm, 0);
+  const o = layout(new Map(odd.map(([g, v]) => [(SONG_OFFSET + g - GADGET_GT) / 2, v])), row, maxArm, 0, false);
+  for (const [p, k] of b.stepOf) b.noteGt.set(p, 2 * k - SONG_OFFSET);
+  const mv = k => { const [x, y, z] = k.split(',').map(Number); return [-x - 2, y, -z - 6]; };
+  for (const [k, s] of o.blocks) { const [x, y, z] = mv(k); b.put(x, y, z, rot180(s)); }
+  for (const [k, f] of o.fire) {
+    const p = mv(k).join(',');
+    b.fire.set(p, GADGET_GT + f);
+    b.noteGt.set(p, GADGET_GT + 2 * o.stepOf.get(k) - SONG_OFFSET);
+  }
+  gadget(b);
+  return b;
+}
+
+
+// ---------- straight out-and-back track with a minecart (same as ../midi2nb.py build_track) ----------
+// Measured in a real 26.3 server: 0.4 blocks per game tick from tick 13, ~3 ticks for the U-turn, same speed back.
+const CART_START = [0.5, 0.5, 0.52, 0.5992, 0.7352, 0.9258, 1.1688, 1.462, 1.7436, 2.0138, 2.2733, 2.5823, 2.939, 3.339];
+const TRACK_OFFSET = 24, TRACK_MAX_LANES = 24;
+
+// [x, side] of the cart tau game ticks after the button; side -1 = going out, +1 = coming back
+function cartPos(tau, L) {
+  const tOut = 13 + Math.floor((L - 2) * 5 / 2);
+  if (tau <= 13) return [CART_START[Math.max(tau, 0)], -1];
+  if (tau <= tOut) return [3.339 + 0.4 * (tau - 13), -1];
+  const tBack = tOut + 3;
+  if (tau < tBack + 2) return [L + 1.4, tau >= tBack ? 1 : -1];
+  return [L + 1.7652 - 0.4 * (tau - tBack), 1];
+}
+
+function placeArmStep(b, x, z, notes, side, fire, tick) {
+  b.put(x, 0, z, FLOOR);
+  b.put(x, 1, z, STEP);
+  notes = [...notes].sort(noteOrder);
+  for (let k = 1; k < 2 + Math.ceil(notes.length / 2); k++) {
+    b.put(x, 0, z + side * k, ARM);
+    b.put(x, 1, z + side * k, wire([0, -side]));
+  }
+  notes.forEach(([inst, note], i) => {
+    const az = z + side * (2 + Math.floor(i / 2)), nx = x + (i % 2 === 0 ? 1 : -1);
+    b.put(nx, 0, az, `note_block[instrument=${inst},note=${note},powered=false]`);
+    b.fire.set(nx + ',0,' + az, fire);
+    b.stepOf.set(nx + ',0,' + az, tick);
+    b.put(nx, -1, az, INSTR[inst].block);
+    if (INSTR[inst].falls) b.put(nx, -2, az, FLOOR);
+  });
+}
+
+function fillFrom(cells, d) {                           // fill(), but the first cell must be a repeater
+  if (!cells.length || cells[0][2][0] !== cells[0][3][0] || cells[0][2][1] !== cells[0][3][1]) return null;
+  for (const first of [1, 2, 3, 4]) {
+    const rest = cells.length > 1 ? fill(cells.slice(1), d - first) : (d === first ? [] : null);
+    if (rest !== null) return [[...cells[0], first], ...rest];
+  }
+  return null;
+}
+
+// dust from a powered block, a 1-tick repeater whenever the signal would fade (never on a tap or corner);
+// returns Map(tap key -> redstone ticks after the source is powered)
+function placeFeeder(b, cells, taps) {
+  let run = 0, delay = 0;
+  const out = new Map();
+  cells.forEach(([x, z, din, dout], i) => {
+    const straight = din[0] === dout[0] && din[1] === dout[1], key = x + ',' + z;
+    b.put(x, 0, z, FLOOR);
+    if (straight && run >= 13 && !taps.has(key)) {
+      b.put(x, 1, z, `repeater[delay=1,facing=${dirName([-dout[0], -dout[1]])},locked=false,powered=false]`);
+      run = 0; delay++;
+      return;
+    }
+    run++;
+    const sides = [[-din[0], -din[1]]];
+    if (i < cells.length - 1) sides.push(dout);
+    if (taps.has(key)) { sides.push(taps.get(key)); out.set(key, delay); }
+    b.put(x, 1, z, wire(...sides));
+  });
+  return out;
+}
+
+function buildTrack(steps, hz = 20, maxArm = 4) {
+  if (!steps.size) throw new Error('no notes found in the MIDI file.');
+  const t0 = Math.min(...steps.keys()), scale = 20 / hz, cap = 2 * maxArm;
+  const beats = [];
+  for (const t of [...steps.keys()].sort((a, c) => a - c)) {
+    const tau = TRACK_OFFSET + (t - t0) * scale, notes = notesOf(steps.get(t)).sort(noteOrder);
+    for (let i = 0; i < notes.length; i += cap) beats.push([tau, tau % 2, notes.slice(i, i + cap)]);
+  }
+  const last = beats.at(-1)[0];
+  let L = Math.max(8, Math.ceil((0.4 * last - 2.1652) / 2) + 2);
+  L += L % 2;
+  const sp = maxArm + 3, zl = k => 3 + k * sp, turnX = k => L + 3 + 2 * k;
+  const spot = tau => { const [x, side] = cartPos(tau, L); return [Math.min(Math.max(Math.trunc(x), 1), L - 1), side]; };
+  const range = (a, b2, st) => { const r = []; for (let v = a; st > 0 ? v < b2 : v > b2; v += st) r.push(v); return r; };
+  const path = (lane, k, x, side) => {
+    const z = zl(k), lx = lane.x, ls = lane.side;
+    if (ls === side) {
+      if (side < 0) return x - lx < 3 ? null : range(lx + 1, x, 1).map(xx => [xx, -z, [1, 0], [1, 0]]);
+      return lx - x < 3 ? null : range(lx - 1, x, -1).map(xx => [xx, z, [-1, 0], [-1, 0]]);
+    }
+    if (ls < 0 && side > 0) {
+      const tx = turnX(k), cells = range(lx + 1, tx, 1).map(xx => [xx, -z, [1, 0], [1, 0]]);
+      cells.push([tx, -z, [1, 0], [0, 1]]);
+      for (const zz of range(-z + 1, z, 1)) cells.push([tx, zz, [0, 1], [0, 1]]);
+      cells.push([tx, z, [0, 1], [-1, 0]]);
+      for (const xx of range(tx - 1, x, -1)) cells.push([xx, z, [-1, 0], [-1, 0]]);
+      return cells;
+    }
+    return null;
+  };
+  const lanes = [[], []];
+  for (const parity of [0, 1]) {
+    const k0 = parity ? lanes[0].length : 0, group = lanes[parity];
+    for (const [tau, p, notes] of beats) {
+      if (p !== parity) continue;
+      const [x, side] = spot(tau);
+      let chosen = null;
+      for (let j = 0; j < group.length; j++) {
+        const lane = group[j];
+        if (tau - lane.tau < 2) continue;
+        const cells = path(lane, k0 + j, x, side);
+        if (cells !== null && fill(cells, Math.floor((tau - lane.tau) / 2)) !== null) { chosen = j; break; }
+      }
+      if (chosen === null) {
+        if (lanes[0].length + group.length + (parity ? 0 : lanes[1].length) >= TRACK_MAX_LANES)
+          throw new Error(`the song needs more than ${TRACK_MAX_LANES} lanes around ${((tau - TRACK_OFFSET) / 20).toFixed(2)} s; thin out the notes or use the snake layout.`);
+        group.push({ beats: [] });
+        chosen = group.length - 1;
+      }
+      const lane = group[chosen];
+      lane.beats.push([tau, x, side, notes]);
+      Object.assign(lane, { tau, x, side });
+    }
+  }
+  const E = lanes[0].length, b = new Build();
+  for (let x = -1; x < L + 2; x++) b.put(x, 0, 0, FLOOR);
+  b.put(-1, 0, -1, FLOOR); b.put(-1, 1, -1, START);
+  b.put(0, 0, -1, FLOOR); b.put(0, 1, -1, 'powered_rail[shape=east_west,powered=false,waterlogged=false]');
+  b.put(1, 0, -1, FLOOR); b.put(1, 1, -1, 'rail[shape=east_west,waterlogged=false]');
+  b.put(0, 1, 0, START); b.put(0, 2, 0, 'stone_button[face=floor,facing=east,powered=false]');
+  b.put(-1, 0, 1, FLOOR); b.put(-1, 1, 1, START);
+  for (const x of [0, 1]) { b.put(x, 0, 1, FLOOR); b.put(x, 1, 1, 'rail[shape=east_west,waterlogged=false]'); }
+  for (const z of [-1, 1]) for (let x = 2; x < L + 1; x++) {
+    b.put(x, 0, z, 'redstone_block');
+    b.put(x, 1, z, 'powered_rail[shape=east_west,powered=true,waterlogged=false]');
+  }
+  b.put(L + 1, 0, -1, FLOOR); b.put(L + 1, 1, -1, 'rail[shape=south_west,waterlogged=false]');
+  b.put(L + 1, 1, 0, 'rail[shape=north_south,waterlogged=false]');
+  b.put(L + 1, 0, 1, FLOOR); b.put(L + 1, 1, 1, 'rail[shape=north_west,waterlogged=false]');
+  b.put(-1, 0, 0, FLOOR); b.put(-1, 1, 0, 'repeater[delay=1,facing=east,locked=false,powered=false]');
+  b.put(-2, 0, 0, FLOOR); b.put(-2, 1, 0, START);
+  const arrive = new Map();
+  if (E) {
+    const fcells = range(1, zl(E - 1) + 1, 1).map(zz => [-2, -zz, [0, -1], [0, -1]]);
+    const taps = new Map(); for (let k = 0; k < E; k++) taps.set(-2 + ',' + -zl(k), [1, 0]);
+    const got = placeFeeder(b, fcells, taps);
+    for (let k = 0; k < E; k++) arrive.set(k, 1 + got.get(-2 + ',' + -zl(k)));
+  }
+  if (lanes[1].length) {
+    gadget(b, -2, 0, true);
+    const ox = -4, oz = 6;
+    b.put(ox, 0, oz, FLOOR); b.put(ox, 1, oz, START);
+    const far = zl(E + lanes[1].length - 1);
+    const fcells = [[ox, oz + 1, [0, 1], [-1, 0]], [ox - 1, oz + 1, [-1, 0], [-1, 0]], [ox - 2, oz + 1, [-1, 0], [0, -1]]];
+    for (const zz of range(oz, -far - 1, -1)) fcells.push([ox - 2, zz, [0, -1], [0, -1]]);
+    const taps = new Map(); for (let j = 0; j < lanes[1].length; j++) taps.set((ox - 2) + ',' + -zl(E + j), [1, 0]);
+    const got = placeFeeder(b, fcells, taps);
+    for (let j = 0; j < lanes[1].length; j++) arrive.set(E + j, got.get((ox - 2) + ',' + -zl(E + j)));
+  }
+  for (const parity of [0, 1]) {
+    lanes[parity].forEach((lane, j) => {
+      const k = j + (parity ? E : 0), z = zl(k);
+      const startGt = parity ? 2 + GADGET_GT + 2 * arrive.get(k) : 2 * arrive.get(k), x0 = parity ? -5 : -1;
+      let prev = { x: x0 - 1, side: -1, tau: startGt }, first = true, cum = startGt;
+      for (const [tau, x, side, notes] of lane.beats) {
+        const cells = path(first ? { x: x0 - 1, side: -1 } : prev, k, x, side);
+        const filled = cells ? (first ? fillFrom(cells, Math.floor((tau - startGt) / 2)) : fill(cells, Math.floor((tau - prev.tau) / 2))) : null;
+        if (filled === null) throw new Error(`layout bug: lane ${k} cannot reach the beat at tick ${tau}`);
+        placePath(b, filled);
+        for (const c of filled) cum += 2 * c[4];
+        const before = new Set(b.fire.keys());
+        placeArmStep(b, x, z * side, notes, side, cum, tau);
+        for (const pos of b.fire.keys()) if (!before.has(pos)) b.noteGt.set(pos, tau - TRACK_OFFSET);
+        prev = { x, side, tau }; first = false;
+      }
+    });
+  }
+  b.track = { L, lanes: E + lanes[1].length, even: E, odd: lanes[1].length, spacing: sp };
+  return b;
+}
+
+function bounds(build) {
+  const keys = [...build.blocks.keys()].map(k => k.split(',').map(Number));
+  const mn = [0, 1, 2].map(i => Math.min(...keys.map(k => k[i])));
+  return [mn, [0, 1, 2].map(i => Math.max(...keys.map(k => k[i])) - mn[i] + 1)];
+}
+
+function mcfunction(build) {
+  const [mn, size] = bounds(build);
+  const lines = ['# MidiBlock build for Minecraft Java 26.3. Run it from a datapack function while standing where',
+    `# the build's lowest corner should go. It fills ${size[0]} x ${size[1]} x ${size[2]} blocks toward +x, +y, +z.`,
+    '# Builds over 65536 blocks need: /gamerule max_command_sequence_length 1000000'];
+  const all = [...build.blocks].map(([k, s]) => [k.split(',').map(Number), s]).sort((a, b) => a[0][1] - b[0][1]);
+  for (const [[x, y, z], s] of all) lines.push(`setblock ~${x - mn[0]} ~${y - mn[1]} ~${z - mn[2]} minecraft:${s}`);
+  return lines.join('\n') + '\n';
+}
+
+function materials(build) {
+  const count = new Map();
+  for (const s of build.blocks.values()) { const id = s.split('[')[0]; count.set(id, (count.get(id) || 0) + 1); }
+  return new Map([...count].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
+}
+
+// ---------- Sponge schematic v3 (uncompressed NBT; gzip it to save) ----------
+
+function nbt(build) {
+  const [mn, [w, h, l]] = bounds(build);
+  if (Math.max(w, h, l) > 65535) throw new Error('the build is too big for a schematic.');
+  const palette = new Map([['minecraft:air', 0]]), data = [];
+  for (let y = 0; y < h; y++) for (let z = 0; z < l; z++) for (let x = 0; x < w; x++) {
+    const state = 'minecraft:' + (build.blocks.get((x + mn[0]) + ',' + (y + mn[1]) + ',' + (z + mn[2])) || 'air');
+    if (!palette.has(state)) palette.set(state, palette.size);
+    let i = palette.get(state);
+    for (;;) { const byte = i & 0x7F; i >>>= 7; data.push(byte | (i ? 0x80 : 0)); if (!i) break; }
+  }
+  const out = [], enc = new TextEncoder();
+  const u8 = v => out.push(v & 255), u16 = v => out.push((v >> 8) & 255, v & 255);
+  const i32 = v => out.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255);
+  const str = s => { const b = enc.encode(s); u16(b.length); for (const c of b) out.push(c); };
+  const tag = (type, name) => { u8(type); str(name); };
+  u8(10); str(''); tag(10, 'Schematic');
+  tag(3, 'Version'); i32(3);
+  tag(3, 'DataVersion'); i32(DATA.data_version);
+  tag(2, 'Width'); u16(w); tag(2, 'Height'); u16(h); tag(2, 'Length'); u16(l);
+  tag(11, 'Offset'); i32(3); i32(0); i32(0); i32(0);
+  tag(10, 'Blocks');
+  tag(10, 'Palette');
+  for (const [k, v] of palette) { tag(3, k); i32(v); }
+  u8(0);
+  tag(7, 'Data'); i32(data.length); for (const c of data) out.push(c);
+  u8(0); u8(0); u8(0);
+  return { bytes: new Uint8Array(out), size: [w, h, l], min: mn };
+}
+
+async function gzip(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+g.MidiBlock = { buildTrack, cartPos, TRACK_OFFSET, cutter, DATA, INSTR, INSTR_ORDER, parseMidi, readNotes, budget, layout, buildSong, nbt, gzip, mcfunction, materials, fit, placePitch, autoInstrument, pyRound };
+})(globalThis);

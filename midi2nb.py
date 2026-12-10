@@ -1,0 +1,981 @@
+"""MIDI to Minecraft note block schematic (Sponge .schem v3, Java 26.3).
+
+    python midi2nb.py song.mid -o song.schem [--map overrides.txt] [--row 32] [--max-arm 7]
+                      [--transpose 0] [--hz 20] [--sustain 0.5] [--no-swap] [--mcfunction]
+                      [--keep 4-30] [--cut 12.5-14 --cut 20-21]
+    python midi2nb.py clip.mp3 [--strictness standard] [--quiet 0] [--max-at-once 9] [--save-midi]
+
+Any file that isn't .mid/.midi is treated as audio or video: ffmpeg reads its sound and Spotify's
+Basic Pitch model (downloaded once, about 0.2 MB, run with onnxruntime) detects the notes as one
+piano part. Low detected notes fold up into the piano range; very high ones go to bell.
+
+--keep keeps only that range of the song (seconds); each --cut removes a section and the song closes
+the gap. Notes are kept or dropped by when they start; a note held into a removed part ends there.
+
+overrides.txt, one rule per line (1-based numbers, like most MIDI editors):
+    ch3 = banjo        every note on channel 3
+    prog57 = trumpet   every note played with GM program 57
+    ch10 = off         drop a channel
+Channel rules win over program rules.
+
+Layout: a flat snake of repeaters at y=1 on a floor at y=0. Each beat is a "step" block;
+redstone dust runs sideways off it as arms (no delay), and note blocks sit on both sides of each
+arm block, one level down, with their instrument block under them. Press the button on the
+start block to play.
+
+20 Hz (--hz 20, the default): repeaters only work in steps of 2 game ticks, so notes on odd game
+ticks go on a second snake. The same button starts it through a gadget with an odd delay
+(piston + log + leaves + observer, then a repeater that is locked while the button is up, so the
+release does not restart it). Measured in a real 26.3 server: 11 game ticks.
+"""
+import argparse
+import gzip
+import json
+import math
+import re
+import struct
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+DATA = json.loads(Path(__file__).with_name("nbdata.json").read_text())
+INSTR = DATA["instruments"]
+INSTR_ORDER = list(INSTR)
+
+FLOOR, STEP, ARM, START = "smooth_stone", "white_concrete", "light_gray_concrete", "white_concrete"
+DIRS = {(1, 0): "east", (-1, 0): "west", (0, 1): "south", (0, -1): "north"}
+GADGET_GT = 11          # game ticks from the start block to the second snake's start block
+SONG_OFFSET = 12        # 20 Hz with two snakes: first note plays this many game ticks after the press
+
+
+# ---------- MIDI -> notes ----------
+
+def load_overrides(path):
+    rules = {}
+    if not path:
+        return rules
+    for raw in Path(path).read_text().splitlines():
+        line = raw.split("#")[0].strip()
+        if not line:
+            continue
+        key, _, val = (s.strip().lower() for s in line.partition("="))
+        if val != "off" and val not in INSTR:
+            sys.exit(f"overrides: unknown instrument '{val}' in line: {raw}")
+        if not (key.startswith(("ch", "prog")) and key.lstrip("chprog").isdigit()):
+            sys.exit(f"overrides: expected chN or progN, got: {raw}")
+        rules[key] = val
+    return rules
+
+
+def fit(inst, pitch):
+    """Note number 0-24 for a pitch, shifting by octaves if needed. Returns (note, shifted)."""
+    n = pitch - INSTR[inst]["low"]
+    shifted = not 0 <= n <= 24
+    while n < 0:
+        n += 12
+    while n > 24:
+        n -= 12
+    return n, shifted
+
+
+def place_pitch(inst, pitch, swap=True):
+    """(instrument, note, how): how is None, 'swapped instrument' or 'octave-shifted'."""
+    n = pitch - INSTR[inst]["low"]
+    if 0 <= n <= 24:
+        return inst, n, None
+    chain = DATA["swap"] if swap is True else swap or {}      # swap may also be a custom table
+    if chain:
+        for alt in chain.get(inst, []):
+            m = pitch - INSTR[alt]["low"]
+            if 0 <= m <= 24:
+                return alt, m, "swapped instrument"
+    return inst, fit(inst, pitch)[0], "octave-shifted"
+
+
+def cut_messages(messages, a, b, cuts):
+    """Keep [a, b] seconds, remove the sections in cuts and close the gaps (same as cutter() in web/core.js).
+    messages: mido messages with .time in seconds since the previous one."""
+    inside = sorted(([max(x, a), min(y, b)] for x, y in cuts if min(y, b) > max(x, a)), key=lambda r: r[0])
+
+    def is_out(t):
+        return t < a or t > b or any(x <= t < y for x, y in inside)
+
+    def time(t):                                 # original time -> time in the cut song
+        t = min(max(t, a), b)
+        out = t - a
+        for x, y in inside:
+            if t >= y:
+                out -= y - x
+            elif t > x:
+                out -= t - x
+        return out
+
+    kept, held, t = [], defaultdict(list), 0.0   # held: (channel, note) -> was each note-on kept?
+    for m in messages:
+        t += m.time
+        if m.type == "note_on" and m.velocity > 0:
+            keep = not is_out(t)
+            held[(m.channel, m.note)].append(keep)
+            if keep:
+                kept.append((time(t), m))
+        elif m.type in ("note_off", "note_on"):
+            q = held[(m.channel, m.note)]
+            if q and q.pop(0):
+                kept.append((time(t), m))
+        else:
+            kept.append((time(t), m))            # program and tempo changes stay
+    kept.sort(key=lambda p: p[0])                # stable, so same-time order is kept
+    out, prev = [], 0.0
+    for at, m in kept:
+        out.append(m.copy(time=at - prev))
+        prev = at
+    return out
+
+
+def read_notes(path, rules, transpose=0, hz=10, sustain=0.0, swap=True, keep=None, cuts=(), drop_doubled=False):
+    """path: a MIDI file, or a list of mido messages (as detect_audio makes). Returns ({tick: {(instrument, note): priority}}, report). One tick = 1/hz s.
+    Priority is the velocity (half of it for sustain repeats), used to drop notes from a full beat.
+    keep=(a, b) and cuts=[(x, y), ...] cut the song first (seconds)."""
+    import mido
+    prog = [0] * 16
+    t = 0.0
+    held = defaultdict(list)                     # (channel, pitch) -> indexes into hits, oldest first
+    hits = []                                    # [start s, end s, instrument, note, velocity]
+    rep = defaultdict(int)
+    messages = list(mido.MidiFile(path)) if isinstance(path, (str, Path)) else list(path)
+    if keep is not None or cuts:
+        a, b = keep if keep is not None else (0.0, math.inf)
+        messages = cut_messages(messages, a, b, cuts)
+    for msg in messages:
+        t += msg.time
+        if msg.type == "program_change":
+            prog[msg.channel] = msg.program
+        if msg.type == "note_off" or (msg.type == "note_on" and msg.velocity == 0):
+            if held[(msg.channel, msg.note)]:
+                hits[held[(msg.channel, msg.note)].pop(0)][1] = t
+            continue
+        if msg.type != "note_on":
+            continue
+        ch = msg.channel
+        inst = rules.get(f"ch{ch + 1}") or rules.get(f"prog{prog[ch] + 1}")
+        how = None
+        if inst is None and ch == 9:
+            inst, note = DATA["drum_default"]
+            for lo, hi, i, n in DATA["drums"]:
+                if lo <= msg.note <= hi:
+                    inst, note = i, n
+        else:
+            if inst is None:
+                inst = next(i for lo, hi, i in DATA["programs"] if lo <= prog[ch] <= hi)
+            if inst == "off":
+                rep["dropped (off)"] += 1
+                continue
+            if INSTR[inst]["low"] is None:
+                note = INSTR[inst]["note"]
+            else:
+                inst, note, how = place_pitch(inst, msg.note + transpose, swap)
+                if how:
+                    rep[how] += 1
+        rep["notes"] += 1
+        held[(ch, msg.note)].append(len(hits))
+        hits.append([t, t, inst, note, msg.velocity, how == "octave-shifted"])
+    if drop_doubled:
+        # a note moved by octaves is left out while the same note block note is already sounding unmoved
+        # (so folded-up bass notes don't double and smear the melody)
+        sounding = defaultdict(list)
+        for h in hits:
+            if not h[5]:
+                sounding[(h[2], h[3])].append((h[0], h[1]))
+        before = len(hits)
+        hits = [h for h in hits if not h[5] or not any(a <= h[0] <= max(a, b) for a, b in sounding[(h[2], h[3])])]
+        if len(hits) < before:
+            rep["dropped (doubled after folding)"] = before - len(hits)
+    steps = defaultdict(dict)
+
+    def add(when, inst, note, prio):
+        tick = round(when * hz)
+        key = (inst, note)
+        if key in steps[tick]:
+            rep["merged (same tick, same note)"] += 1
+        steps[tick][key] = max(prio, steps[tick].get(key, 0))
+
+    for start, end, inst, note, vel, _ in hits:
+        add(start, inst, note, vel)
+        if sustain > 0 and inst in DATA["sustained"]:
+            k = 1
+            while start + k * sustain < end - 0.05:
+                add(start + k * sustain, inst, note, vel / 2)
+                rep["sustain repeats"] += 1
+                k += 1
+    return dict(steps), rep
+
+
+# ---------- audio and video -> notes (Spotify Basic Pitch) ----------
+# run_model() and frames_to_notes() are adapted from basic_pitch/inference.py and basic_pitch/note_creation.py
+# in https://github.com/spotify/basic-pitch, Copyright 2022 Spotify AB, under the Apache License 2.0
+# (LICENSES/Apache-2.0.txt). Changes: ported to plain numpy and onnxruntime (no TensorFlow, librosa or scipy),
+# audio read with ffmpeg, pitch bends and frequency limits left out.
+
+MODEL_URL = ("https://raw.githubusercontent.com/spotify/basic-pitch/fa5997af0a8210982619003269994a1be25eddf3/"
+             "basic_pitch/saved_models/icassp_2022/nmp.onnx")
+MODEL_SHA256 = "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec"
+SR, FFT_HOP = 22050, 256
+WINDOW = SR * 2 - FFT_HOP                      # 43844 samples per model window
+OVERLAP_FRAMES = 30
+FRAMES_PER_WINDOW = 172                        # model output frames per window (86 per second)
+# onset threshold, frame threshold, shortest note in frames; "standard" is Basic Pitch's own default
+STRICTNESS = {"loose": (0.25, 0.25, 5), "medium-loose": (0.4, 0.3, 8), "standard": (0.5, 0.3, 11),
+              "medium-strict": (0.6, 0.35, 11), "strict": (0.7, 0.4, 11)}
+DETECT_SWAP = {**DATA["swap"], "harp": ["bell"]}   # detected piano: low notes fold into piano range, high go to bell
+
+
+def model_path():
+    """The Basic Pitch model file, downloaded once into ~/.cache/midiblock and checked against its hash."""
+    import hashlib
+    import urllib.request
+    path = Path.home() / ".cache" / "midiblock" / "nmp.onnx"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        print("downloading the Basic Pitch model (first time only)...")
+        data = urllib.request.urlopen(MODEL_URL, timeout=60).read()
+        if hashlib.sha256(data).hexdigest() != MODEL_SHA256:
+            sys.exit("the downloaded model file is not the expected one; not using it")
+        path.write_bytes(data)
+    return path
+
+
+def load_audio(path):
+    """Mono 22050 Hz float32 samples of any audio or video file, read with ffmpeg."""
+    import shutil
+    import subprocess
+    import numpy as np
+    if not shutil.which("ffmpeg"):
+        sys.exit("reading audio or video needs ffmpeg on the PATH (https://ffmpeg.org)")
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
+                       capture_output=True)
+    if r.returncode or not r.stdout:
+        sys.exit(f"ffmpeg could not read audio from {path}: {r.stderr.decode(errors='replace').strip()[:300]}")
+    return np.frombuffer(r.stdout, dtype=np.float32)
+
+
+def run_model(audio):
+    """Frame and onset activations, (n_frames, 88) each, like basic_pitch.inference.run_inference."""
+    import numpy as np
+    import onnxruntime as ort
+    session = ort.InferenceSession(str(model_path()), providers=["CPUExecutionProvider"])
+    overlap = OVERLAP_FRAMES * FFT_HOP
+    hop = WINDOW - overlap
+    padded = np.concatenate([np.zeros(overlap // 2, dtype=np.float32), audio])
+    frames, onsets = [], []
+    for i in range(0, len(padded), hop):
+        w = padded[i:i + WINDOW]
+        w = np.pad(w, (0, WINDOW - len(w)))[None, :, None].astype(np.float32)
+        note, onset = session.run(["StatefulPartitionedCall:1", "StatefulPartitionedCall:2"], {"serving_default_input_2:0": w})
+        frames.append(note[0]); onsets.append(onset[0])
+    n_olap = OVERLAP_FRAMES // 2
+    keep = int(len(audio) / hop * (FRAMES_PER_WINDOW - OVERLAP_FRAMES))
+    unwrap = lambda xs: np.concatenate([x[n_olap:-n_olap] for x in xs])[:keep]
+    return unwrap(frames), unwrap(onsets)
+
+
+def frames_to_notes(frames, onsets, onset_thresh, frame_thresh, min_len, energy_tol=11):
+    """[(start s, end s, midi pitch, amplitude 0-1)], like basic_pitch.note_creation.output_to_notes_polyphonic
+    (inferred onsets and the melodia trick on, no frequency limits)."""
+    import numpy as np
+    frames, onsets = frames.astype(np.float64), onsets.astype(np.float64)
+    n = frames.shape[0]
+    diffs = []                                                    # get_infered_onsets
+    for k in (1, 2):
+        app = np.concatenate([np.zeros((k, frames.shape[1])), frames])
+        diffs.append(app[k:] - app[:-k])
+    fdiff = np.min(diffs, axis=0)
+    fdiff[fdiff < 0] = 0
+    fdiff[:2] = 0
+    if fdiff.max() > 0:
+        fdiff = onsets.max() * fdiff / fdiff.max()
+    onsets = np.maximum(onsets, fdiff)
+    peaks = np.zeros_like(onsets)                                 # scipy.signal.argrelmax(axis=0)
+    inner = (onsets[1:-1] > onsets[:-2]) & (onsets[1:-1] > onsets[2:])
+    peaks[1:-1][inner] = onsets[1:-1][inner]
+    t_idx, f_idx = np.where(peaks >= onset_thresh)
+    energy = frames.copy()
+    notes = []
+    for start, f in zip(t_idx[::-1], f_idx[::-1]):                # backwards in time
+        if start >= n - 1:
+            continue
+        i, k = start + 1, 0
+        while i < n - 1 and k < energy_tol:
+            k = k + 1 if energy[i, f] < frame_thresh else 0
+            i += 1
+        i -= k
+        if i - start <= min_len:
+            continue
+        energy[start:i, max(f - 1, 0):f + 2] = 0
+        notes.append((start, i, f + 21, frames[start:i, f].mean()))
+    while energy.max() > frame_thresh:                            # melodia trick: notes without a clear onset
+        mid, f = np.unravel_index(np.argmax(energy), energy.shape)
+        energy[mid, f] = 0
+        i, k = mid + 1, 0
+        while i < n - 1 and k < energy_tol:
+            k = k + 1 if energy[i, f] < frame_thresh else 0
+            energy[i, max(f - 1, 0):f + 2] = 0
+            i += 1
+        end = i - 1 - k
+        i, k = mid - 1, 0
+        while i > 0 and k < energy_tol:
+            k = k + 1 if energy[i, f] < frame_thresh else 0
+            energy[i, max(f - 1, 0):f + 2] = 0
+            i -= 1
+        start = i + 1 + k
+        if end - start <= min_len:
+            continue
+        notes.append((start, end, f + 21, frames[start:end, f].mean()))
+    window_offset = (FFT_HOP / SR) * (FRAMES_PER_WINDOW - WINDOW / FFT_HOP) + 0.0018   # model_frames_to_time
+    t = lambda idx: idx * FFT_HOP / SR - window_offset * np.floor(idx / FRAMES_PER_WINDOW)
+    return [(float(t(a)), float(t(b)), int(p), float(amp)) for a, b, p, amp in notes]
+
+
+def snap_chords(notes, window):
+    """Notes starting less than window seconds after a group's first note start with it, so chords
+    the detector saw a few milliseconds apart play on one beat instead of as a stutter."""
+    out, first = [], None
+    for start, end, pitch, amp in sorted(notes, key=lambda n: n[0]):
+        if first is not None and start - first < window:
+            start = first
+        else:
+            first = start
+        out.append((start, end, pitch, amp))
+    return out
+
+
+def detect_audio(path, strictness="standard", quiet=0, max_at_once=9, chord_ms=60):
+    """Returns (mido messages for one piano part on channel 1, notes found, notes kept)."""
+    import mido
+    audio = load_audio(path)
+    if len(audio) > SR * 600:
+        sys.exit("that audio is over 10 minutes long; trim it first (detection would take very long)")
+    print(f"detecting notes in {len(audio) / SR:.1f} s of audio...")
+    notes = snap_chords(frames_to_notes(*run_model(audio), *STRICTNESS[strictness]), chord_ms / 1000)
+    found = len(notes)
+    notes = [n for n in notes if n[3] * 127 >= quiet]
+    if max_at_once < 9:                                           # keep the loudest notes starting in the same 0.05 s
+        groups = defaultdict(list)
+        for nt in notes:
+            groups[round(nt[0] * 20)].append(nt)
+        notes = [nt for g in groups.values() for nt in sorted(g, key=lambda x: -x[3])[:max_at_once]]
+    ev = []
+    for start, end, pitch, amp in notes:
+        ev += [(start, 1, pitch, max(1, min(127, round(amp * 127)))), (end, 0, pitch, 0)]
+    ev.sort(key=lambda e: (e[0], e[1]))                           # a note-off before a note-on at the same moment
+    msgs, prev = [mido.Message("program_change", channel=0, program=0, time=0)], 0.0
+    for t, on, pitch, vel in ev:
+        msgs.append(mido.Message("note_on" if on else "note_off", channel=0, note=pitch, velocity=vel, time=t - prev))
+        prev = t
+    return msgs, found, len(notes)
+
+
+def save_midi(msgs, path):
+    """Write messages (times in seconds) as a .mid at 120 bpm."""
+    import mido
+    mid = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    mid.tracks.append(track)
+    t = done = 0
+    for m in msgs:
+        t += m.time
+        tick = round(t * 960)                                     # 120 bpm: 960 ticks per second
+        track.append(m.copy(time=tick - done))
+        done = tick
+    mid.save(path)
+
+
+def budget(steps, cap):
+    """Keep at most cap notes per beat, dropping the lowest priority first. Returns how many were dropped."""
+    dropped = 0
+    for tick in steps:
+        notes = steps[tick]
+        if len(notes) > cap:
+            keep = sorted(notes.items(), key=lambda kv: (-kv[1], INSTR_ORDER.index(kv[0][0]), kv[0][1]))[:cap]
+            dropped += len(notes) - cap
+            steps[tick] = dict(keep)
+    return dropped
+
+
+# ---------- layout ----------
+
+class Build:
+    def __init__(self):
+        self.blocks = {}
+        self.fire = {}       # note block position -> game ticks after its snake's start block is powered
+        self.note_gt = {}    # note block position -> when it should play, in song game ticks (for checks)
+
+    def put(self, pos, state):
+        old = self.blocks.get(pos)
+        if old is not None and old != state:
+            raise RuntimeError(f"layout bug: {pos} is {old}, tried {state}")
+        self.blocks[pos] = state
+
+
+def wire(*dirs):
+    sides = {DIRS[d] for d in dirs}
+    if len(sides) == 1:  # one connection draws as a straight line through
+        (d,) = dirs
+        sides.add(DIRS[(-d[0], -d[1])])
+    return "redstone_wire[" + ",".join(
+        f"{s}={'side' if s in sides else 'none'}" for s in ("east", "north", "south", "west")) + ",power=0]"
+
+
+def fill(cells, d):
+    """Choose repeaters/dust for path cells so the signal takes exactly d redstone ticks.
+    cells: [(x, z, din, dout)]. Returns [(x, z, din, dout, delay)] (delay 0 = dust) or None."""
+    n = len(cells)
+    straight = [c[2] == c[3] for c in cells]
+    if not straight[-1]:
+        return None
+    rep, run = {n - 1}, 0
+    for i in range(n - 1):
+        if straight[i] and run >= 14:   # signal fades after 15 dust
+            rep.add(i)
+            run = 0
+        else:
+            run += 1
+        if run > 15:
+            return None
+    spare = [i for i in range(n - 2, -1, -1) if straight[i] and i not in rep]
+    while 4 * len(rep) < d:
+        if not spare:
+            return None
+        rep.add(spare.pop(0))
+    if len(rep) > d:
+        return None
+    order = sorted(rep)
+    delays = {i: d // len(order) + (k < d % len(order)) for k, i in enumerate(order)}
+    return [(*c, delays.get(i, 0)) for i, c in enumerate(cells)]
+
+
+def place_path(b, cells):
+    for x, z, din, dout, delay in cells:
+        b.put((x, 0, z), FLOOR)
+        if delay:
+            back = DIRS[(-dout[0], -dout[1])]   # repeater 'facing' points at its input
+            b.put((x, 1, z), f"repeater[delay={delay},facing={back},locked=false,powered=false]")
+        else:
+            b.put((x, 1, z), wire((-din[0], -din[1]), dout))
+
+
+def place_step(b, x, z, notes, max_arm, tick, fire):
+    b.put((x, 0, z), FLOOR)
+    b.put((x, 1, z), STEP)
+    notes = sorted(notes, key=lambda n: (INSTR_ORDER.index(n[0]), n[1]))
+    cap = 2 * max_arm
+    if len(notes) > 2 * cap:
+        sys.exit(f"{len(notes)} notes in one beat, but one beat holds {2 * cap} "
+                 f"with --max-arm {max_arm}. Raise --max-arm or thin out the MIDI.")
+    for side, chunk in ((1, notes[:cap]), (-1, notes[cap:])):
+        if not chunk:
+            continue
+        cells = 1 + math.ceil(len(chunk) / 2)          # first arm cell is a spacer, no notes
+        for k in range(1, cells + 1):
+            az = z + side * k
+            b.put((x, 0, az), ARM)
+            b.put((x, 1, az), wire((0, -side)))
+        for i, (inst, note) in enumerate(chunk):
+            az = z + side * (2 + i // 2)
+            nx = x + (1 if i % 2 == 0 else -1)
+            b.put((nx, 0, az), f"note_block[instrument={inst},note={note},powered=false]")
+            b.fire[(nx, 0, az)] = fire
+            block = INSTR[inst]["block"]
+            b.put((nx, -1, az), block)
+            if INSTR[inst].get("falls"):
+                b.put((nx, -2, az), FLOOR)
+
+
+def layout(steps, row=32, max_arm=7, start=None, button=True):
+    """One snake. steps: {redstone tick: notes}. The start block is powered at redstone tick `start`
+    (default: one tick before the first note)."""
+    if not steps:
+        sys.exit("no notes found in the MIDI file")
+    b = Build()
+    b.step_of = {}                                     # note position -> step key, for note_gt
+    pitch = 2 * (max_arm + 1) + 3                      # z distance between snake rows
+    b.put((0, 0, 0), FLOOR)
+    b.put((0, 1, 0), START)
+    if button:
+        b.put((0, 2, 0), "stone_button[face=floor,facing=east,powered=false]")
+    x, z, dx, row_x0 = 0, 0, 1, 0
+    prev = min(steps) - 1 if start is None else start
+    cum = 0                                            # redstone ticks from the start block
+    for tick in sorted(steps):
+        d = tick - prev
+        prev = tick
+        path = None
+        if abs(x - row_x0) >= row:                     # time to turn
+            xc = x + 4 * dx
+            cells = [(x + dx * i, z, (dx, 0), (dx, 0)) for i in (1, 2, 3)]
+            cells.append((xc, z, (dx, 0), (0, 1)))
+            cells += [(xc, z + i, (0, 1), (0, 1)) for i in range(1, pitch)]
+            cells.append((xc, z + pitch, (0, 1), (-dx, 0)))
+            cells += [(xc - dx * i, z + pitch, (-dx, 0), (-dx, 0)) for i in (1, 2, 3)]
+            path = fill(cells, d)
+            if path:
+                z += pitch
+                dx = -dx
+                row_x0 = x
+            elif abs(x - row_x0) > 4 * row:
+                sys.exit(f"no pause of 0.2 s or more to turn the snake about {tick / 10:.1f} s in; try a larger --row")
+        if not path:
+            m = max(2, math.ceil(d / 4))
+            path = fill([(x + dx * i, z, (dx, 0), (dx, 0)) for i in range(1, m + 1)], d)
+            x += dx * (m + 1)
+        place_path(b, path)
+        cum += sum(c[4] for c in path)
+        before = set(b.fire)
+        place_step(b, x, z, steps[tick], max_arm, tick, 2 * cum)
+        for pos in set(b.fire) - before:
+            b.step_of[pos] = tick
+    return b
+
+
+SWAP_DIR = {"east": "west", "west": "east", "north": "south", "south": "north"}
+
+
+def rot180(state):
+    """Turn a block state half a turn around the vertical axis."""
+    if state.startswith("redstone_wire"):
+        props = dict(p.split("=") for p in state[state.index("[") + 1:-1].split(","))
+        props = {SWAP_DIR.get(k, k): v for k, v in props.items()}
+        return "redstone_wire[" + ",".join(f"{k}={props[k]}" for k in ("east", "north", "south", "west")) + f",power={props['power']}]"
+    return re.sub(r"facing=(\w+)", lambda m: "facing=" + SWAP_DIR.get(m[1], m[1]), state)
+
+
+def gadget(b, ox=0, oz=0, flip=False):
+    """Odd-delay starter. Its input is a strongly powered block at (ox,1,oz); it powers the block at
+    (ox-2, 1, oz-6), or (ox-2, 1, oz+6) when flipped to extend toward +z. Measured: 11 game ticks."""
+    def put(x, y, z, state):
+        if flip:
+            state = re.sub(r"facing=(north|south)", lambda m: "facing=" + SWAP_DIR[m[1]], state)
+        b.put((ox + x, y, oz + (-z if flip else z)), state)
+    for x, z in [(-1, 0), (-2, 0), (-2, -1), (-2, -2), (-2, -3), (-2, -4), (-2, -5), (0, -1), (0, -2), (0, -3), (0, -4), (-1, -5)]:
+        put(x, 0, z, FLOOR)
+    put(-1, 1, 0, "repeater[delay=2,facing=east,locked=false,powered=false]")
+    put(-2, 1, 0, "sticky_piston[facing=north,extended=false]")
+    put(-2, 1, -1, "oak_log[axis=y]")
+    put(-2, 1, -3, "oak_leaves[distance=7,persistent=true,waterlogged=false]")
+    put(-2, 1, -4, "observer[facing=south,powered=false]")
+    put(-2, 1, -5, "repeater[delay=1,facing=south,locked=true,powered=false]")      # gate
+    for z in (-1, -2, -3):
+        put(0, 1, z, "redstone_wire[east=none,north=side,south=side,west=none,power=0]")
+    put(0, 1, -4, "stone")
+    put(0, 1, -5, "redstone_wall_torch[facing=north,lit=true]")
+    put(-1, 1, -5, "repeater[delay=1,facing=east,locked=false,powered=true]")       # locks the gate while the button is up
+
+
+def build_song(steps, hz=20, row=32, max_arm=7):
+    """steps keyed by ticks of 1/hz s. Returns a Build whose note blocks all play at the right time."""
+    if not steps:
+        sys.exit("no notes found in the MIDI file")
+    t0 = min(steps)
+    scale = 20 // hz
+    rel = {(t - t0) * scale: v for t, v in steps.items()}          # song game ticks from the first note
+    odd = {g: v for g, v in rel.items() if g % 2}
+    if not odd:                                                    # one snake is enough (always at 10 Hz)
+        b = layout({g // 2 + 1: v for g, v in rel.items()}, row, max_arm, start=0)
+        b.note_gt = {p: (k - 1) * 2 for p, k in b.step_of.items()}
+        return b
+    even = {g: v for g, v in rel.items() if not g % 2}
+    b = layout({(SONG_OFFSET + g) // 2: v for g, v in even.items()}, row, max_arm, start=0)
+    o = layout({(SONG_OFFSET + g - GADGET_GT) // 2: v for g, v in odd.items()}, row, max_arm, start=0, button=False)
+    b.note_gt = {p: 2 * k - SONG_OFFSET for p, k in b.step_of.items()}
+    for (x, y, z), s in o.blocks.items():
+        b.put((-x - 2, y, -z - 6), rot180(s))
+    for (x, y, z), f in o.fire.items():
+        b.fire[(-x - 2, y, -z - 6)] = GADGET_GT + f
+        b.note_gt[(-x - 2, y, -z - 6)] = GADGET_GT + 2 * o.step_of[(x, y, z)] - SONG_OFFSET
+    gadget(b)
+    return b
+
+
+
+# ---------- straight out-and-back track with a minecart (layout="track", the default) ----------
+# Measured in a real 26.3 server: the cart starts on a powered rail when the button is pressed, reaches
+# 0.4 blocks per game tick (8 blocks/s) at tick 13 and keeps exactly that speed, takes ~3 ticks for the
+# U-turn and comes back at the same speed. Every beat is placed where the cart will be when it plays.
+CART_START = [0.5, 0.5, 0.52, 0.5992, 0.7352, 0.9258, 1.1688, 1.462, 1.7436, 2.0138, 2.2733, 2.5823, 2.939, 3.339]
+TRACK_OFFSET = 24          # the first note plays 24 game ticks (1.2 s) after the button, with the cart at full speed
+TRACK_MAX_LANES = 24
+
+
+def cart_pos(tau, L):
+    """(x, side) of the cart tau game ticks after the start block is powered; side -1 = going out, +1 = coming back."""
+    t_out = 13 + (L - 2) * 5 // 2            # last tick on the way out (L is even)
+    if tau <= 13:
+        return CART_START[max(tau, 0)], -1
+    if tau <= t_out:
+        return 3.339 + 0.4 * (tau - 13), -1
+    t_back = t_out + 3
+    if tau < t_back + 2:
+        return L + 1.4, (1 if tau >= t_back else -1)
+    return L + 1.7652 - 0.4 * (tau - t_back), 1
+
+
+def place_arm_step(b, x, z, notes, side, fire):
+    """A beat block at (x,1,z) with one arm toward side (+1/-1 in z) holding up to 2 notes per arm block."""
+    b.put((x, 0, z), FLOOR)
+    b.put((x, 1, z), STEP)
+    notes = sorted(notes, key=lambda n: (INSTR_ORDER.index(n[0]), n[1]))
+    for k in range(1, 2 + math.ceil(len(notes) / 2)):      # first arm block is a spacer
+        b.put((x, 0, z + side * k), ARM)
+        b.put((x, 1, z + side * k), wire((0, -side)))
+    for i, (inst, note) in enumerate(notes):
+        az, nx = z + side * (2 + i // 2), x + (1 if i % 2 == 0 else -1)
+        b.put((nx, 0, az), f"note_block[instrument={inst},note={note},powered=false]")
+        b.fire[(nx, 0, az)] = fire
+        b.put((nx, -1, az), INSTR[inst]["block"])
+        if INSTR[inst].get("falls"):
+            b.put((nx, -2, az), FLOOR)
+
+
+def fill_from(cells, d):
+    """fill(), but the first cell must be a repeater (it takes its input from the side of a feeder)."""
+    if not cells or cells[0][2] != cells[0][3]:
+        return None
+    for first in (1, 2, 3, 4):                                 # try the smallest first-repeater delay that works
+        rest = fill(cells[1:], d - first) if len(cells) > 1 else ([] if d == first else None)
+        if rest is not None:
+            return [(*cells[0], first)] + rest
+    return None
+
+
+def place_feeder(b, cells, taps):
+    """Dust line from a powered block with a 1-tick repeater whenever the signal would fade, never on a tap
+    or corner cell. Returns {tap cell: redstone ticks after the source is powered}."""
+    run, delay, out = 0, 0, {}
+    for i, (x, z, din, dout) in enumerate(cells):
+        straight = din == dout
+        b.put((x, 0, z), FLOOR)
+        if straight and run >= 13 and (x, z) not in taps:
+            b.put((x, 1, z), f"repeater[delay=1,facing={DIRS[(-dout[0], -dout[1])]},locked=false,powered=false]")
+            run, delay = 0, delay + 1
+            continue
+        run += 1
+        sides = [(-din[0], -din[1])] + ([dout] if i < len(cells) - 1 else [])
+        if (x, z) in taps:
+            sides.append(taps[(x, z)])
+            out[(x, z)] = delay
+        b.put((x, 1, z), wire(*sides))
+    return out
+
+
+def build_track(steps, hz=20, max_arm=4):
+    """steps keyed by ticks of 1/hz s -> a Build: an out-and-back minecart track with lanes beside it."""
+    if not steps:
+        sys.exit("no notes found in the MIDI file")
+    t0, scale, cap = min(steps), 20 // hz, 2 * max_arm
+    beats = []                                                 # (tau, parity, notes) with at most cap notes each
+    for t in sorted(steps):
+        tau = TRACK_OFFSET + (t - t0) * scale
+        notes = sorted(steps[t], key=lambda n: (INSTR_ORDER.index(n[0]), n[1]))
+        for i in range(0, len(notes), cap):
+            beats.append((tau, tau % 2, notes[i:i + cap]))
+    last = beats[-1][0]
+    L = max(8, math.ceil((0.4 * last - 2.1652) / 2) + 2)
+    L += L % 2                                                 # the cart model needs an even L
+    sp = max_arm + 3                                           # z distance between lanes
+    zl = lambda k: 3 + k * sp
+    turn_x = lambda k: L + 3 + 2 * k
+
+    def spot(tau):
+        x, side = cart_pos(tau, L)
+        return min(max(int(x), 1), L - 1), side
+
+    def path(lane, k, x, side):
+        """Cells from the lane's last point to a beat at x on side, or None if it can't be wired."""
+        cells, z = [], zl(k)
+        lx, lside = lane["x"], lane["side"]
+        if lside == side:
+            if side < 0:
+                if x - lx < 3:
+                    return None
+                cells = [(xx, -z, (1, 0), (1, 0)) for xx in range(lx + 1, x)]
+            else:
+                if lx - x < 3:
+                    return None
+                cells = [(xx, z, (-1, 0), (-1, 0)) for xx in range(lx - 1, x, -1)]
+        elif lside < 0 < side:
+            tx = turn_x(k)
+            cells = [(xx, -z, (1, 0), (1, 0)) for xx in range(lx + 1, tx)]
+            cells.append((tx, -z, (1, 0), (0, 1)))
+            cells += [(tx, zz, (0, 1), (0, 1)) for zz in range(-z + 1, z)]
+            cells.append((tx, z, (0, 1), (-1, 0)))
+            cells += [(xx, z, (-1, 0), (-1, 0)) for xx in range(tx - 1, x, -1)]
+        else:
+            return None
+        return cells
+
+    lanes = {0: [], 1: []}                                     # parity -> [lane]
+    b = Build()
+    b.note_gt = {}
+
+    # even lanes first (inner), then odd lanes outside them; a lane's first beat is wired from its feeder later
+    for parity in (0, 1):
+        k0 = len(lanes[0]) if parity else 0
+        group = lanes[parity]
+        for tau, p, notes in beats:
+            if p != parity:
+                continue
+            x, side = spot(tau)
+            chosen = None
+            for j, lane in enumerate(group):
+                if tau - lane["tau"] < 2:
+                    continue
+                cells = path(lane, k0 + j, x, side)
+                if cells is not None and fill(cells, (tau - lane["tau"]) // 2) is not None:
+                    chosen = j
+                    break
+            if chosen is None:
+                if len(lanes[0]) + len(group) + (len(lanes[1]) if not parity else 0) >= TRACK_MAX_LANES:
+                    sys.exit(f"the song needs more than {TRACK_MAX_LANES} lanes around {(tau - TRACK_OFFSET) / 20:.2f} s; "
+                             "thin out the notes or use --layout snake")
+                group.append({"beats": []})
+                chosen = len(group) - 1
+            lane = group[chosen]
+            lane["beats"].append((tau, x, side, notes))
+            lane.update(tau=tau, x=x, side=side)
+    E = len(lanes[0])
+
+    # ---- fixed parts: start, cart rails, feeders ----
+    for x in range(-1, L + 2):
+        b.put((x, 0, 0), FLOOR)
+    b.put((-1, 0, -1), FLOOR); b.put((-1, 1, -1), START)          # block behind the cart (must stay a plain block)
+    b.put((0, 0, -1), FLOOR); b.put((0, 1, -1), "powered_rail[shape=east_west,powered=false,waterlogged=false]")
+    b.put((1, 0, -1), FLOOR); b.put((1, 1, -1), "rail[shape=east_west,waterlogged=false]")
+    b.put((0, 1, 0), START); b.put((0, 2, 0), "stone_button[face=floor,facing=east,powered=false]")
+    b.put((-1, 0, 1), FLOOR); b.put((-1, 1, 1), START)            # stop block at the end of the ride
+    for x in (0, 1):
+        b.put((x, 0, 1), FLOOR); b.put((x, 1, 1), "rail[shape=east_west,waterlogged=false]")
+    for z in (-1, 1):
+        for x in range(2, L + 1):
+            b.put((x, 0, z), "redstone_block")                    # keeps the track's powered rails on
+            b.put((x, 1, z), "powered_rail[shape=east_west,powered=true,waterlogged=false]")
+    b.put((L + 1, 0, -1), FLOOR); b.put((L + 1, 1, -1), "rail[shape=south_west,waterlogged=false]")
+    b.put((L + 1, 1, 0), "rail[shape=north_south,waterlogged=false]")
+    b.put((L + 1, 0, 1), FLOOR); b.put((L + 1, 1, 1), "rail[shape=north_west,waterlogged=false]")
+    b.put((-1, 0, 0), FLOOR); b.put((-1, 1, 0), "repeater[delay=1,facing=east,locked=false,powered=false]")
+    b.put((-2, 0, 0), FLOOR); b.put((-2, 1, 0), START)            # G: powered 2 game ticks after the button
+    arrive = {}                                                # lane index -> redstone ticks after the button
+    if E:
+        fcells = [(-2, -zz, (0, -1), (0, -1)) for zz in range(1, zl(E - 1) + 1)]
+        taps = {(-2, -zl(k)): (1, 0) for k in range(E)}
+        got = place_feeder(b, fcells, taps)
+        for k in range(E):
+            arrive[k] = 1 + got[(-2, -zl(k))]
+    if lanes[1]:
+        gadget(b, -2, 0, flip=True)                            # odd lanes start 11 game ticks after G
+        ox, oz = -4, 6
+        b.put((ox, 0, oz), FLOOR); b.put((ox, 1, oz), START)  # the gadget powers this block
+        far = zl(E + len(lanes[1]) - 1)
+        fcells = [(ox, oz + 1, (0, 1), (-1, 0)), (ox - 1, oz + 1, (-1, 0), (-1, 0)), (ox - 2, oz + 1, (-1, 0), (0, -1))]
+        fcells += [(ox - 2, zz, (0, -1), (0, -1)) for zz in range(oz, -far - 1, -1)]
+        taps = {(ox - 2, -zl(E + j)): (1, 0) for j in range(len(lanes[1]))}
+        got = place_feeder(b, fcells, taps)
+        for j in range(len(lanes[1])):
+            arrive[E + j] = got[(ox - 2, -zl(E + j))]            # redstone ticks after the gadget's output
+
+    # ---- lanes ----
+    for parity in (0, 1):
+        for j, lane in enumerate(lanes[parity]):
+            k = j + (E if parity else 0)
+            z = zl(k)
+            if parity:
+                start_gt = 2 + GADGET_GT + 2 * arrive[k]           # G, the gadget, the feeder
+                x0 = -5
+            else:
+                start_gt = 2 * arrive[k]
+                x0 = -1
+            prev = {"x": x0 - 1, "side": -1, "tau": start_gt}
+            first = True
+            cum = start_gt
+            for tau, x, side, notes in lane["beats"]:
+                if first:
+                    cells = path({"x": x0 - 1, "side": -1}, k, x, side)
+                    filled = fill_from(cells, (tau - start_gt) // 2) if cells else None
+                else:
+                    cells = path(prev, k, x, side)
+                    filled = fill(cells, (tau - prev["tau"]) // 2) if cells else None
+                if filled is None:
+                    raise RuntimeError(f"layout bug: lane {k} cannot reach the beat at tick {tau}")
+                place_path(b, filled)
+                cum += 2 * sum(c[4] for c in filled)
+                before = set(b.fire)
+                place_arm_step(b, x, z * side, notes, side, cum)
+                for pos in set(b.fire) - before:
+                    b.note_gt[pos] = tau - TRACK_OFFSET
+                prev, first = {"x": x, "side": side, "tau": tau}, False
+    b.track = {"L": L, "lanes": E + len(lanes[1]), "even": E, "odd": len(lanes[1]), "spacing": sp}
+    return b
+
+
+# ---------- outputs ----------
+
+def _nbt(t, v):
+    if t == "int":
+        return struct.pack(">i", v)
+    if t == "short":
+        return struct.pack(">H", v)
+    if t == "bytes":
+        return struct.pack(">i", len(v)) + bytes(v)
+    if t == "ints":
+        return struct.pack(f">i{len(v)}i", len(v), *v)
+    if t == "str":
+        s = v.encode()
+        return struct.pack(">H", len(s)) + s
+    # compound
+    ids = {"int": 3, "short": 2, "bytes": 7, "ints": 11, "str": 8, "compound": 10}
+    return b"".join(bytes([ids[ct]]) + _nbt("str", k) + _nbt(ct, cv) for k, (ct, cv) in v.items()) + b"\0"
+
+
+def bounds(b):
+    xs, ys, zs = zip(*b.blocks)
+    mn = (min(xs), min(ys), min(zs))
+    return mn, tuple(max(a) - m + 1 for a, m in zip((xs, ys, zs), mn))
+
+
+def write_schem(b, path):
+    mn, (w, h, l) = bounds(b)
+    if max(w, h, l) > 65535:
+        sys.exit("build is too big for a schematic")
+    palette = {"minecraft:air": 0}
+    data = bytearray()
+    for y in range(h):
+        for z in range(l):
+            for x in range(w):
+                state = "minecraft:" + b.blocks.get((x + mn[0], y + mn[1], z + mn[2]), "air")
+                i = palette.setdefault(state, len(palette))
+                while True:                              # varint
+                    byte = i & 0x7F
+                    i >>= 7
+                    data.append(byte | (0x80 if i else 0))
+                    if not i:
+                        break
+    schem = {
+        "Version": ("int", 3), "DataVersion": ("int", DATA["data_version"]),
+        "Width": ("short", w), "Height": ("short", h), "Length": ("short", l),
+        "Offset": ("ints", [0, 0, 0]),
+        "Blocks": ("compound", {"Palette": ("compound", {k: ("int", v) for k, v in palette.items()}),
+                                "Data": ("bytes", data)}),
+    }
+    raw = b"\x0a" + _nbt("str", "") + _nbt("compound", {"Schematic": ("compound", schem)})
+    Path(path).write_bytes(gzip.compress(raw))
+    return (w, h, l), mn
+
+
+def mcfunction(b):
+    """setblock commands relative to where it runs: the build's lowest corner goes at your feet."""
+    mn, size = bounds(b)
+    lines = ["# MidiBlock build for Minecraft Java 26.3. Run it from a datapack function while standing where",
+             f"# the build's lowest corner should go. It fills {size[0]} x {size[1]} x {size[2]} blocks toward +x, +y, +z.",
+             "# Builds over 65536 blocks need: /gamerule max_command_sequence_length 1000000"]
+    for (x, y, z), s in sorted(b.blocks.items(), key=lambda kv: kv[0][1]):
+        lines.append(f"setblock ~{x - mn[0]} ~{y - mn[1]} ~{z - mn[2]} minecraft:{s}")
+    return "\n".join(lines) + "\n"
+
+
+def materials(b):
+    """{block id: count}, most common first."""
+    count = defaultdict(int)
+    for s in b.blocks.values():
+        count[s.split("[")[0]] += 1
+    return dict(sorted(count.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def stacks(n):
+    s, r = divmod(n, 64)
+    return f"{s} stack{'s' if s != 1 else ''} + {r}" if s else str(n)
+
+
+def span(text):
+    """'4-30' or '4:30' -> (4.0, 30.0), for --keep and --cut."""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*[-:]\s*(\d+(?:\.\d+)?)\s*", text)
+    if not m or float(m[1]) >= float(m[2]):
+        raise argparse.ArgumentTypeError(f"expected start-end in seconds with start < end, like 4-30, got '{text}'")
+    return float(m[1]), float(m[2])
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("midi")
+    p.add_argument("-o", "--out")
+    p.add_argument("--map", help="overrides file")
+    p.add_argument("--row", type=int, default=32, help="blocks before the snake turns")
+    p.add_argument("--layout", choices=("track", "snake"), default="track",
+                   help="track: straight out-and-back lanes beside a minecart ride (default); snake: compact, button only")
+    p.add_argument("--max-arm", type=int, default=None, help="arm length (snake default 7: 28 notes per beat; track default 4: 8 per lane)")
+    p.add_argument("--transpose", type=int, default=0, help="semitones, not applied to drums")
+    p.add_argument("--hz", type=int, choices=(10, 20), default=20, help="timing: 20 adds a second snake for odd game ticks")
+    p.add_argument("--sustain", type=float, default=0.5, help="replay held wind/brass/synth notes every N seconds (0 = off)")
+    p.add_argument("--no-swap", action="store_true", help="move out-of-range notes by octaves instead of swapping instrument")
+    p.add_argument("--mcfunction", action="store_true", help="also write setblock commands (.mcfunction)")
+    p.add_argument("--strictness", choices=list(STRICTNESS), default="standard", help="audio: how sure a note must be")
+    p.add_argument("--quiet", type=int, default=0, help="audio: leave out notes quieter than this (0-127)")
+    p.add_argument("--max-at-once", type=int, default=9, help="audio: keep only the loudest N notes that start together (9 = any)")
+    p.add_argument("--chord-window", type=int, default=60, help="audio: notes starting within this many ms play as one chord (0 = off)")
+    p.add_argument("--save-midi", action="store_true", help="audio: also save the detected notes as a .mid")
+    p.add_argument("--keep", type=span, help="keep only this range, in seconds, e.g. 4-30")
+    p.add_argument("--cut", type=span, action="append", default=[], help="remove this section, e.g. 12.5-14 (repeatable)")
+    a = p.parse_args(argv)
+    if a.max_arm is None:
+        a.max_arm = 4 if a.layout == "track" else 7
+    if not 1 <= a.max_arm <= 13:
+        sys.exit("--max-arm must be 1 to 13 (dust signal reach)")
+    if not Path(a.midi).is_file():
+        sys.exit(f"file not found: {a.midi}")
+    source, swap = a.midi, not a.no_swap
+    if Path(a.midi).suffix.lower() not in (".mid", ".midi"):
+        if not 1 <= a.max_at_once <= 9 or not 0 <= a.quiet <= 127:
+            sys.exit("--max-at-once must be 1 to 9 and --quiet 0 to 127")
+        if not 0 <= a.chord_window <= 200:
+            sys.exit("--chord-window must be 0 to 200 ms")
+        source, found, kept = detect_audio(a.midi, a.strictness, a.quiet, a.max_at_once, a.chord_window)
+        if not kept:
+            sys.exit("no notes were detected" + (" after the --quiet and --max-at-once filters" if found else ""))
+        print(f"detected {found} notes ({a.strictness})" + (f", {kept} kept after the filters" if kept != found else ""))
+        if a.save_midi:
+            save_midi(source, Path(a.out or a.midi).with_suffix(".mid"))
+            print(f"saved the detected notes as {Path(a.out or a.midi).with_suffix('.mid')}")
+        swap = swap and DETECT_SWAP
+    steps, rep = read_notes(source, load_overrides(a.map), a.transpose, a.hz, a.sustain, swap, a.keep, a.cut,
+                            drop_doubled=source is not a.midi)
+    if not steps and (a.keep or a.cut):
+        sys.exit("nothing left to build: the cut leaves no notes")
+    if a.keep or a.cut:
+        kept = f"keeping {a.keep[0]:g} to {a.keep[1]:g} s" if a.keep else "keeping all"
+        rep["cut"] = kept + (f", {len(a.cut)} section{'s' if len(a.cut) > 1 else ''} removed" if a.cut else "")
+    if a.layout == "snake":
+        dropped = budget(steps, 4 * a.max_arm)
+        if dropped:
+            rep["dropped (beat full)"] = dropped
+        b = build_song(steps, a.hz, a.row, a.max_arm)
+    else:
+        b = build_track(steps, a.hz, a.max_arm)                  # big chords spill into more lanes, nothing is dropped
+        t = b.track
+        rep["track"] = (f"ride length {t['L']} blocks each way, {t['lanes']} lane{'s' if t['lanes'] != 1 else ''} "
+                        f"({t['even']} even, {t['odd']} odd tick)")
+        if t["lanes"] * t["spacing"] + 3 > 45:
+            print("warning: the outer lanes are over 45 blocks from the track; note blocks that far are hard to hear")
+    out = a.out or str(Path(a.midi).with_suffix(".schem"))
+    size, _ = write_schem(b, out)
+    if a.mcfunction:
+        Path(out).with_suffix(".mcfunction").write_text(mcfunction(b))
+    busiest = max(steps, key=lambda t: len(steps[t]))
+    for k, v in rep.items():
+        print(f"{k}: {v}")
+    print(f"beats: {len(steps)}, busiest: {len(steps[busiest])} notes at {busiest / a.hz:.2f} s")
+    print(f"size: {size[0]} x {size[1]} x {size[2]} (x, y, z), blocks: {len(b.blocks)}")
+    print("materials: " + ", ".join(f"{k} {stacks(v)}" for k, v in materials(b).items()))
+    if max(size[0], size[2]) > 256:
+        print("warning: over 256 blocks on a side; it may be slow to paste")
+    print(f"wrote {out}" + (f" and {Path(out).with_suffix('.mcfunction')}" if a.mcfunction else ""))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,62 @@
+{
+  "_comment": "Edit this file after a game update. low = MIDI pitch of note 0 (F#1=30, F#2=42, F#3=54, F#4=66, F#5=78); null = percussion, played at 'note'. data_version comes from version.json inside the game jar (world_version).",
+  "data_version": 5023,
+  "instruments": {
+    "harp":              {"block": "dirt", "low": 54},
+    "bass":              {"block": "oak_planks", "low": 30},
+    "basedrum":          {"block": "stone", "low": null, "note": 6},
+    "snare":             {"block": "sand", "low": null, "note": 12, "falls": true},
+    "hat":               {"block": "glass", "low": null, "note": 18},
+    "bell":              {"block": "gold_block", "low": 78},
+    "flute":             {"block": "clay", "low": 66},
+    "chime":             {"block": "packed_ice", "low": 78},
+    "guitar":            {"block": "white_wool", "low": 42},
+    "xylophone":         {"block": "bone_block[axis=y]", "low": 78},
+    "iron_xylophone":    {"block": "iron_block", "low": 54},
+    "cow_bell":          {"block": "soul_sand", "low": 66},
+    "didgeridoo":        {"block": "pumpkin", "low": 30},
+    "bit":               {"block": "emerald_block", "low": 54},
+    "banjo":             {"block": "hay_block[axis=y]", "low": 54},
+    "pling":             {"block": "glowstone", "low": 54},
+    "trumpet":           {"block": "waxed_copper_block", "low": 54},
+    "trumpet_exposed":   {"block": "waxed_exposed_copper", "low": 54},
+    "trumpet_weathered": {"block": "waxed_weathered_copper", "low": 42},
+    "trumpet_oxidized":  {"block": "waxed_oxidized_copper", "low": 42}
+  },
+  "_programs": "General MIDI program ranges, 0-based and inclusive: [first, last, instrument]. 'off' drops the notes.",
+  "programs": [
+    [0, 7, "harp"], [8, 9, "bell"], [10, 10, "chime"], [11, 11, "iron_xylophone"],
+    [12, 13, "xylophone"], [14, 14, "bell"], [15, 15, "banjo"], [16, 23, "bit"],
+    [24, 31, "guitar"], [32, 39, "bass"], [40, 41, "flute"], [42, 42, "guitar"],
+    [43, 43, "bass"], [44, 46, "harp"], [47, 47, "basedrum"], [48, 54, "flute"],
+    [55, 55, "bit"], [56, 56, "trumpet"], [57, 57, "trumpet_weathered"],
+    [58, 58, "trumpet_oxidized"], [59, 59, "trumpet_exposed"], [60, 63, "trumpet"],
+    [64, 70, "flute"], [71, 71, "bit"], [72, 79, "flute"], [80, 87, "bit"],
+    [88, 103, "pling"], [104, 107, "banjo"], [108, 108, "chime"], [109, 109, "didgeridoo"],
+    [110, 111, "flute"], [112, 112, "bell"], [113, 113, "cow_bell"],
+    [114, 114, "iron_xylophone"], [115, 119, "basedrum"], [120, 127, "off"]
+  ],
+  "_drums": "Channel 10 drum keys: [first key, last key, instrument, note].",
+  "drums": [
+    [35, 36, "basedrum", 4], [37, 37, "snare", 16], [38, 38, "snare", 12],
+    [39, 39, "snare", 20], [40, 40, "snare", 12], [41, 41, "basedrum", 8],
+    [42, 42, "hat", 18], [43, 43, "basedrum", 10], [44, 44, "hat", 14],
+    [45, 45, "basedrum", 12], [46, 46, "hat", 22], [47, 47, "basedrum", 14],
+    [48, 48, "basedrum", 16], [49, 49, "hat", 24], [50, 50, "basedrum", 18],
+    [51, 51, "hat", 20], [52, 52, "hat", 24], [53, 53, "hat", 20],
+    [54, 54, "hat", 22], [55, 55, "hat", 24], [56, 56, "cow_bell", 12],
+    [57, 57, "hat", 24], [59, 59, "hat", 20]
+  ],
+  "drum_default": ["hat", 16],
+  "_swap": "When a note is out of an instrument's range, try these instruments in order before moving it by octaves.",
+  "swap": {
+    "harp": ["guitar", "bass", "bell"], "pling": ["guitar", "bass", "chime"], "banjo": ["guitar", "bass"],
+    "guitar": ["bass", "harp", "bell"], "bass": ["guitar", "harp"], "didgeridoo": ["trumpet_weathered", "trumpet"],
+    "bell": ["iron_xylophone", "harp"], "chime": ["flute", "harp"], "xylophone": ["iron_xylophone"],
+    "iron_xylophone": ["xylophone", "guitar", "bass"], "flute": ["bit", "harp", "chime"], "bit": ["bass", "flute"],
+    "trumpet": ["trumpet_weathered", "didgeridoo", "flute"], "trumpet_exposed": ["trumpet_oxidized", "didgeridoo", "flute"],
+    "trumpet_weathered": ["didgeridoo", "trumpet"], "trumpet_oxidized": ["didgeridoo", "trumpet_exposed"]
+  },
+  "_sustained": "Instruments whose long notes are replayed (sustain), since a note block sound dies out quickly.",
+  "sustained": ["flute", "didgeridoo", "bit", "trumpet", "trumpet_exposed", "trumpet_weathered", "trumpet_oxidized"]
+}

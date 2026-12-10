@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MidiBlock: MIDI to Minecraft note blocks</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%23e6739f'/%3E%3Cpath d='M10 3v7.5a2 2 0 1 1-1.4-1.9V5L6 5.6V12a2 2 0 1 1-1.4-1.9V4.2z' fill='%23000'/%3E%3C/svg%3E">
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; height: 100vh; height: 100dvh; display: flex; background: #000; color: #eee; font: 14px system-ui, sans-serif }
+  #stage { position: relative; flex: 1; min-width: 0; min-height: 0 }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab }
+  canvas:active { cursor: grabbing }
+  button[aria-pressed=true] { background: #e6739f; color: #000; border-color: #e6739f }
+  .group { border: 1px solid #333; border-radius: 8px }
+  .group > summary { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; cursor: pointer; list-style: none; font-weight: 600 }
+  summary::-webkit-details-marker { display: none }
+  .group > summary::after { content: '+'; color: #999 }
+  .group[open] > summary::after { content: '-' }
+  .body { display: flex; flex-direction: column; gap: 8px; padding: 2px 10px 10px }
+  #drop { position: absolute; inset: 16px; display: grid; place-content: center; gap: 8px; text-align: center; border: 2px dashed #666; border-radius: 16px; cursor: pointer; background: #0b0b0c }
+  #drop.over, #drop:hover { border-color: #e6739f; background: #1a0b11 }
+  #drop[hidden], [hidden] { display: none !important }
+  #status { position: absolute; left: 50%; transform: translateX(-50%); bottom: 8px; max-width: 90%; text-align: center; padding: 4px 12px; border-radius: 8px; background: #000c; color: #ddd; pointer-events: none }
+  #status:empty { display: none }
+  #stage.cutting #map { height: calc(100% - 64px) }
+  #stage.cutting #status { bottom: 72px }
+  #strip { top: auto; bottom: 0; height: 64px; cursor: crosshair; touch-action: none; border-top: 1px solid #333 }
+  #strip:active { cursor: crosshair }
+  #cuts .cut { display: flex; gap: 4px; align-items: center; font-size: 13px }
+  #cuts input, .times input { width: 64px; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 4px }
+  #cuts button { padding: 2px 8px }
+  .times { display: flex; gap: 8px; align-items: center; justify-content: space-between }
+  #status.error { color: #ff9b9b }
+  #hover { position: absolute; left: 8px; top: 8px; padding: 4px 8px; border-radius: 8px; background: #000c; color: #ccc; font-size: 12px; pointer-events: none }
+  #hover:empty { display: none }
+  aside { width: 270px; background: #121214; display: flex; flex-direction: column; min-height: 0 }
+  #side { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px }
+  h1 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; line-height: 1 }
+  button, select { font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 8px; padding: 8px }
+  button { cursor: pointer }
+  button:disabled { opacity: .4; cursor: default }
+  #save:not(:disabled) { background: #e6739f; color: #000; border-color: #e6739f; font-weight: 600 }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+  label { white-space: nowrap }
+  label output { min-width: 2em; text-align: right; color: #bbb }
+  small { color: #999 }
+  .row { display: flex; gap: 8px }
+  .row > * { flex: 1; min-width: 0 }
+  #report { font-size: 12px; color: #bbb; line-height: 1.5 }
+  #report:empty { display: none }
+  #materials table { width: 100%; border-collapse: collapse; font-size: 12px; color: #bbb }
+  #materials td { padding: 2px 0 }
+  #materials td:nth-child(2), #materials td:nth-child(3) { text-align: right; padding-left: 8px; white-space: nowrap }
+  #channels label { font-size: 13px }
+  #channels { display: flex; flex-direction: column; gap: 6px }
+  #channels select { padding: 4px 6px; width: 150px }
+  .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; font-size: 12px; color: #bbb }
+  .legend label { justify-content: flex-start; gap: 4px }
+  .legend input, #channels input[type=checkbox] { margin: 0; accent-color: #e6739f }
+  #channels label > span { flex: 1 }
+  .legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; background: var(--c) }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 96px; margin-left: auto !important; height: 18px; margin: 0; background: transparent; cursor: pointer }
+  input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #55555f }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%; background: #e6739f }
+  input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: #55555f }
+  input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #e6739f }
+  input[type=range]:focus-visible { outline: 2px solid #e6739f; outline-offset: 2px }
+  #faq { margin-top: auto; border: 1px solid #333; border-radius: 8px; padding: 10px; color: #bbb; font-size: 12px }
+  #faq h2 { margin: 0 0 4px; font-size: 13px; color: #eee }
+  #faq summary { cursor: pointer; padding: 4px 0; color: #ddd }
+  #faq p { margin: 2px 0 8px }
+  #faq code { color: #f4a6c3 }
+  #github { color: #e6739f; font-size: 12px; text-align: center }
+  @media (max-width: 700px) { body { flex-direction: column } aside { width: auto; max-height: 45% } }
+</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="map" aria-label="Top-down map of the note block build"></canvas>
+  <canvas id="strip" hidden aria-label="Song timeline: drag the pink handles to set what to keep, drag across it to cut a section out, click a cut to remove it"></canvas>
+  <label id="drop" tabindex="0">
+    <strong>Drop a MIDI file here</strong>
+    <span>or click to choose one. Audio and video files work too.</span>
+    <small>Your file stays on your device.</small>
+    <input id="file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
+  </label>
+  <div id="hover"></div>
+  <div id="status" role="status" aria-live="polite"></div>
+</main>
+<aside>
+  <div id="side">
+  <h1><svg viewBox="0 0 16 16" width="34" height="34" aria-hidden="true"><rect width="16" height="16" rx="2" fill="#e6739f"/><rect x="1.5" y="1.5" width="13" height="13" rx="1" fill="none" stroke="#000" stroke-opacity=".25"/><path d="M10 3v7.5a2 2 0 1 1-1.4-1.9V5L6 5.6V12a2 2 0 1 1-1.4-1.9V4.2z" fill="#000"/></svg>MidiBlock</h1>
+  <div class="row"><button id="choose">Choose MIDI</button><button id="example">Try an example</button></div>
+  <button id="detect">Detect notes from audio or video</button>
+  <input id="mediafile" type="file" accept="audio/*,video/*" hidden>
+  <small>Makes a Sponge .schem for Minecraft Java 26.3. Paste it with WorldEdit or Litematica. Detection runs on your device and works best on one instrument; songs with drums and singing come out messy.</small>
+
+  <details class="group" open><summary>Build</summary><div class="body">
+    <label>Layout <select id="layout"><option value="track">Minecart track</option><option value="snake">Snake (button only)</option></select></label>
+    <small id="layouthelp"></small>
+    <label id="rowlabel" hidden>Row length <input id="row" type="range" min="16" max="96" step="4" value="32"><output for="row"></output></label>
+    <label>Arm length <input id="arm" type="range" min="1" max="13" value="4"><output for="arm"></output></label>
+    <small id="armhelp"></small>
+    <label>Transpose <input id="transpose" type="range" min="-24" max="24" value="0"><output for="transpose"></output></label>
+    <small>Semitones. Drums are not moved.</small>
+    <label>Timing <select id="hz"><option value="20">20 Hz (2 snakes)</option><option value="10">10 Hz (1 snake)</option></select></label>
+    <small>20 Hz times notes to 0.05 s. Notes on odd game ticks go on a second snake that the same button starts.</small>
+    <label>Sustain <input id="sustain" type="range" min="0" max="1" step="0.1" value="0.5"><output for="sustain"></output></label>
+    <small>Replays held flute, brass and synth notes every this many seconds. 0 turns it off.</small>
+    <label>Swap instrument if out of range <input id="swap" type="checkbox" checked></label>
+    <small>Off: notes outside an instrument's two octaves move by octaves instead.</small>
+  </div></details>
+
+  <details class="group" id="g-cut"><summary>Cut</summary><div class="body">
+    <div class="times"><span>Keep from</span><input id="keepa" type="number" min="0" step="0.1" aria-label="Keep from, seconds"><span>to</span><input id="keepb" type="number" min="0" step="0.1" aria-label="Keep to, seconds"><span>s</span></div>
+    <div id="cuts"></div>
+    <div class="row"><button id="addcut" disabled>Add cut</button><button id="resetcut" disabled>Reset</button></div>
+    <small>On the strip under the map: drag the pink handles to keep a range, drag across it to cut a section out (the song closes the gap), click a cut to remove it.</small>
+  </div></details>
+
+  <details class="group" id="g-detect" hidden><summary>Detection</summary><div class="body">
+    <label>Strictness <input id="strict" type="range" min="0" max="4" value="2"><output for="strict"></output></label>
+    <small>Higher finds fewer, surer notes. Lower catches quiet notes but re-strikes held ones.</small>
+    <label>Chord snap <input id="chord" type="range" min="0" max="120" step="10" value="60"><output for="chord"></output></label>
+    <small>Notes starting within this many ms play together as one chord instead of a stutter. 0 turns it off.</small>
+    <label>Drop quiet notes <input id="quiet" type="range" min="0" max="80" step="5" value="0"><output for="quiet"></output></label>
+    <small>Leaves out notes quieter than this (0 to 127 scale). Overtones are usually quiet.</small>
+    <label>Max notes at once <input id="maxat" type="range" min="1" max="9" value="9"><output for="maxat"></output></label>
+    <small>Keeps only the loudest notes that start together.</small>
+  </div></details>
+
+  <details class="group" id="g-inst"><summary>Instruments</summary><div class="body">
+    <div id="channels"><small>Load a MIDI file to pick an instrument for each channel.</small></div>
+    <small>Untick a part or a note block instrument to leave it out of the build and the preview.</small>
+    <div class="legend" id="legend"></div>
+  </div></details>
+
+  <div class="row"><button id="play" disabled>Play preview</button><button id="reset">Reset view</button></div>
+  <button id="save" disabled>Save schematic (.schem)</button>
+  <button id="savefn" disabled>Save commands (.mcfunction)</button>
+  <div id="report"></div>
+  <details class="group" id="g-mat"><summary>Materials</summary><div class="body">
+    <div id="materials"><small>Load a MIDI file to count the blocks.</small></div>
+  </div></details>
+
+  <section id="faq">
+    <h2>Questions</h2>
+    <details><summary>How do I use the file?</summary>
+      <p>WorldEdit: put it in the WorldEdit schematics folder, then <code>//schem load name</code> and <code>//paste</code>. Litematica: put it in the schematics folder and load it. Then press the button on the white start block.</p></details>
+    <details><summary>How do I ride the minecart track?</summary>
+      <p>Put a minecart on the rail next to the white button block, get in, and press the button. The song starts and the cart rolls out at full speed beside the notes that are playing, turns at the end and comes back to the start. Don't press W while riding: it pushes the cart and it gets ahead of the music.</p></details>
+    <details><summary>How is the build laid out?</summary>
+      <p>Minecart track: straight lanes of repeaters run beside the rail, out on one side and back on the other, and every beat sits where the cart will be when it plays. Fast parts are dealt out to more lanes side by side. Snake: a flat snake of repeaters. Each beat is a white block. Chords hang off it as sideways arms of redstone dust, with note blocks on both sides one level down, each on its instrument block. At 20 Hz, a second snake plays the notes that fall between repeater ticks. A small piston, log and leaves gadget next to the start block starts it 11 game ticks after the button.</p></details>
+    <details><summary>Where does the .mcfunction go?</summary>
+      <p>Put it in a datapack (<code>data/&lt;name&gt;/function/</code>), run <code>/reload</code>, stand where the build's lowest corner should go, and run <code>/function &lt;name&gt;:&lt;file&gt;</code>. It needs no mods.</p></details>
+    <details><summary>Why do fast notes merge?</summary>
+      <p>Notes are rounded to the nearest 0.05 s (20 Hz) or 0.1 s (10 Hz). The same note twice in one beat is kept once. If a beat has more notes than its arms can hold, the quietest are dropped and the report says how many.</p></details>
+    <details><summary>Why did some notes move an octave?</summary>
+      <p>Each note block instrument covers two octaves. A note outside that range first moves to a related instrument that covers it (low piano to guitar or bass, for example). Only if none does is it moved by whole octaves. Pick a different instrument or use Transpose if it sounds wrong.</p></details>
+    <details><summary>Does the preview sound like Minecraft?</summary>
+      <p>No. It uses simple browser tones so you can check timing and pitch. The game's own sounds can't be copied onto a website.</p></details>
+    <details><summary>Is my file uploaded?</summary>
+      <p>No. Everything runs in this page on your device. Detecting notes from audio downloads Spotify's Basic Pitch model and TensorFlow.js from jsDelivr the first time; your audio is not sent anywhere.</p></details>
+    <details><summary>How good is note detection?</summary>
+      <p>It uses Basic Pitch (Apache 2.0 license), which guesses the notes in a recording. It does well on one clear instrument or voice and badly on full mixes, and it can't tell instruments apart, so everything becomes one piano part. Check the result with the preview and untick or change what sounds wrong.</p></details>
+    <details><summary>Why is piano called harp?</summary>
+      <p>The note block's piano sound is named "harp" inside Minecraft. It plays on dirt or any block that isn't another instrument's.</p></details>
+    <details><summary>Has it been tested?</summary>
+      <p>The Python version's builds, at 10 Hz and at 20 Hz, were placed in a real 26.3 server with the .mcfunction export. Every note block fired once, on its expected game tick, with the expected instrument, and letting go of the button did not restart anything. This page is checked to produce exactly the same files as the Python version. Pasting with WorldEdit and Litematica has not been tested yet.</p></details>
+  </section>
+  <a id="github" href="https://github.com/ThatPandaBean/midiblock" target="_blank" rel="noopener">View MidiBlock on GitHub</a>
+  </div>
+</aside>
+<script src="core.js"></script>
+<script>
+'use strict';
+const M = MidiBlock, $ = id => document.getElementById(id);
+const COLORS = {
+  harp: '#7fb3ff', bass: '#a06a3c', basedrum: '#8f8f8f', snare: '#e8d28a', hat: '#bfe7f2', bell: '#ffd23f',
+  flute: '#a8b3c7', chime: '#9fd6ff', guitar: '#f0f0f0', xylophone: '#efe7cf', iron_xylophone: '#d8d8d8',
+  cow_bell: '#6b5144', didgeridoo: '#e8892c', bit: '#3fd17a', banjo: '#c9a640', pling: '#ffe08a',
+  trumpet: '#e07b4f', trumpet_exposed: '#b98a63', trumpet_weathered: '#5fa58a', trumpet_oxidized: '#4fc0a8',
+};
+const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const pitchName = p => NAMES[p % 12] + (Math.floor(p / 12) - 1);
+
+let msgs = null, fileName = 'song', result = null;      // result: { build, steps, rep, channels, nbt }
+const rules = {};                                      // { ch3: 'banjo' } chosen in the Instruments panel
+
+function status(text, error = false) { $('status').textContent = text; $('status').classList.toggle('error', error); }
+
+// ---------- loading ----------
+$('choose').onclick = () => $('file').click();
+$('file').onchange = e => e.target.files[0] && loadFile(e.target.files[0]);
+const drop = $('drop');
+for (const el of [drop, $('map')]) {
+  el.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  el.addEventListener('dragleave', () => drop.classList.remove('over'));
+  el.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); e.dataTransfer.files[0] && loadFile(e.dataTransfer.files[0]); });
+}
+drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } });
+
+const isMidi = file => /\.midi?$/i.test(file.name) || /midi|\/mid$/i.test(file.type);
+$('legend').addEventListener('change', e => {
+  const i = e.target.dataset.inst;
+  if (!i) return;
+  if (e.target.checked) offInst.delete(i); else offInst.add(i);
+  rebuild();
+});
+
+// ---------- notes from audio or video (Spotify Basic Pitch, Apache 2.0, loaded from jsDelivr on first use) ----------
+const BP = 'https://cdn.jsdelivr.net/npm/@spotify/basic-pitch@1.0.1';
+let basicPitch = null, detecting = false;
+$('detect').onclick = () => $('mediafile').click();
+$('mediafile').onchange = e => { e.target.files[0] && detectFile(e.target.files[0]); e.target.value = ''; };
+
+let detected = null;
+// onset threshold, frame threshold, shortest note in frames (~11.6 ms each); index 2 is Basic Pitch's own default
+const STRICT = [[0.25, 0.25, 5], [0.4, 0.3, 8], [0.5, 0.3, 11], [0.6, 0.35, 11], [0.7, 0.4, 11]];
+const STRICT_NAMES = ['loose', 'medium-loose', 'standard', 'medium-strict', 'strict'];
+const DETECT_SWAP = { ...M.DATA.swap, harp: ['bell'] };   // detected piano: low notes fold up by octaves into piano range, high go to bell
+
+function applyDetection(first = false) {
+  const { mod } = basicPitch, [on, fr, len] = STRICT[+$('strict').value];
+  let notes = mod.noteFramesToTime(mod.addPitchBendsToNoteEvents(detected.contours, mod.outputToNotesPoly(detected.frames, detected.onsets, on, fr, len)));
+  const win = +$('chord').value / 1000;               // chord snap: later notes of a group start with its first one
+  let groupStart = null;
+  notes = [...notes].sort((p, q) => p.startTimeSeconds - q.startTimeSeconds).map(n => {
+    if (groupStart !== null && n.startTimeSeconds - groupStart < win) return { ...n, durationSeconds: n.durationSeconds + n.startTimeSeconds - groupStart, startTimeSeconds: groupStart };
+    groupStart = n.startTimeSeconds; return n;
+  });
+  const found = notes.length, quiet = +$('quiet').value, maxAt = +$('maxat').value;
+  notes = notes.filter(n => n.amplitude * 127 >= quiet);
+  if (maxAt < 9) {                                     // keep the loudest maxAt notes that start in the same 0.05 s
+    const groups = new Map();
+    for (const n of notes) { const k = Math.round(n.startTimeSeconds * 20); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); }
+    notes = [...groups.values()].flatMap(g => g.sort((a, b) => b.amplitude - a.amplitude).slice(0, maxAt));
+  }
+  // turn the notes into the same messages a MIDI file gives: one piano part on channel 1
+  const ev = [];
+  for (const n of notes) {
+    const v = Math.max(1, Math.min(127, Math.round(n.amplitude * 127)));
+    ev.push([n.startTimeSeconds, 1, n.pitchMidi, v], [n.startTimeSeconds + n.durationSeconds, 0, n.pitchMidi, 0]);
+  }
+  ev.sort((x, y) => x[0] - y[0] || x[1] - y[1]);      // a note-off before a note-on at the same moment
+  const list = [{ type: 'program_change', channel: 0, program: 0, time: 0 }];
+  let prev = 0;
+  for (const [t, isOn, pitch, vel] of ev) { list.push({ type: isOn ? 'note_on' : 'note_off', channel: 0, note: pitch, velocity: vel, time: t - prev }); prev = t; }
+  list.detected = true;
+  msgs = list;
+  if (first) newSong(); else rebuild();
+  const kept = found - notes.length;
+  if (result) status(`${fileName}: ${found} notes detected${kept ? `, ${notes.length} kept after the quiet and max-at-once filters` : ''}.`);
+}
+for (const id of ['strict', 'chord', 'quiet', 'maxat']) {
+  const out = document.querySelector(`output[for=${id}]`);
+  const show = () => { const v = +$(id).value; out.textContent = id === 'strict' ? STRICT_NAMES[v] : id === 'maxat' && v === 9 ? 'any' : id === 'chord' ? (v ? v + ' ms' : 'off') : v; };
+  show();
+  $(id).oninput = () => { show(); clearTimeout(applyDetection.t); applyDetection.t = setTimeout(() => detected && applyDetection(), 200); };
+}
+
+async function detectFile(file) {
+  if (detecting) return;
+  detecting = true;
+  $('detect').disabled = true;
+  try {
+    status('Reading the audio...');
+    const ctx = new AudioContext();
+    let decoded;
+    try { decoded = await ctx.decodeAudioData(await file.arrayBuffer()); }
+    catch { throw new Error("this browser can't read audio from that file. Try an mp3, wav, mp4 or webm."); }
+    finally { ctx.close(); }
+    if (decoded.duration > 600) throw new Error('that is over 10 minutes long. Trim it first; detection would take very long.');
+    const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 22050), 22050);   // the model wants 22050 Hz mono
+    const src = off.createBufferSource();
+    src.buffer = decoded; src.connect(off.destination); src.start();
+    const mono = (await off.startRendering()).getChannelData(0);
+    status('Loading the note detector (first time only)...');
+    if (!basicPitch) {
+      const mod = await import(BP + '/+esm');
+      basicPitch = { mod, model: new mod.BasicPitch(BP + '/model/model.json') };
+      // warm up on 2 s of silence: the very first run after download once lost the start of a song
+      await basicPitch.model.evaluateModel(new Float32Array(44100), () => {}, () => {});
+    }
+    const { mod, model } = basicPitch, frames = [], onsets = [], contours = [];
+    await model.evaluateModel(mono, (f, o, c) => { frames.push(...f); onsets.push(...o); contours.push(...c); },
+      p => status(`Detecting notes: ${Math.round(p * 100)}%`));
+    const notes = mod.noteFramesToTime(mod.addPitchBendsToNoteEvents(contours, mod.outputToNotesPoly(frames, onsets, 0.25, 0.25, 5)));
+    detected = { frames, onsets, contours };            // the slow part is done; sliders only redo the rest
+    fileName = file.name.replace(/\.[^.]+$/, '') || 'detected';
+    $('g-detect').hidden = false;
+    $('g-detect').open = true;
+    applyDetection(true);
+  } catch (e) {
+    status('Could not detect notes: ' + (e.message || e), true);
+  } finally {
+    detecting = false;
+    $('detect').disabled = false;
+  }
+}
+
+async function loadFile(file) {
+  if (!isMidi(file) && /^(audio|video)\//.test(file.type)) return detectFile(file);
+  detected = null; $('g-detect').hidden = true;
+  try {
+    if (file.size > 20e6) throw new Error('that file is over 20 MB, which is too big for a MIDI file.');
+    msgs = M.parseMidi(new Uint8Array(await file.arrayBuffer()));
+    fileName = file.name.replace(/\.(mid|midi)$/i, '') || 'song';
+    newSong();
+  } catch (e) { status('Could not read the file: ' + e.message, true); }
+  $('file').value = '';
+}
+
+// Ode to Joy (Beethoven, public domain): trumpet melody, harp chords, bass and drums, built as a real MIDI file
+$('example').onclick = () => {
+  detected = null; $('g-detect').hidden = true;
+  const mel = [64, 64, 65, 67, 67, 65, 64, 62, 60, 60, 62, 64, 64, 62, 62, 0, 64, 64, 65, 67, 67, 65, 64, 62, 60, 60, 62, 64, 62, 60, 60, 0];
+  const lens = Array(32).fill(1); lens[12] = lens[28] = 1.5; lens[13] = lens[29] = 0.5;
+  const ev = [];                                       // [beat, channel, pitch]
+  let beat = 0;
+  mel.forEach((p, i) => { if (p) ev.push([beat, 0, p]); beat += lens[i]; });
+  const C = [48, 52, 55], G = [43, 47, 50], bars = [C, G, C, G, C, G, C, C];
+  bars.forEach((ch, bar) => {
+    for (const p of ch) { ev.push([bar * 4, 1, p]); ev.push([bar * 4 + 2, 1, p]); }
+    ev.push([bar * 4, 2, ch === C ? 36 : 31]); ev.push([bar * 4 + 2, 2, ch === C ? 43 : 38]);
+    for (let k = 0; k < 8; k++) ev.push([bar * 4 + k / 2, 9, k % 4 === 0 ? 36 : k % 4 === 2 ? 38 : 42]);
+  });
+  ev.sort((a, b) => a[0] - b[0]);
+  const vlq = n => { const b = [n & 127]; while ((n >>= 7)) b.unshift((n & 127) | 128); return b; };
+  const t = [0, 0xC0, 56, 0, 0xC1, 0, 0, 0xC2, 32];
+  let last = 0;
+  for (const [b, ch, p] of ev) { const tk = Math.round(b * 480); t.push(...vlq(tk - last), 0x90 | ch, p, 90); last = tk; }
+  t.push(...vlq(480), 0xFF, 0x2F, 0);
+  const len = [t.length >>> 24, (t.length >>> 16) & 255, (t.length >>> 8) & 255, t.length & 255];
+  const bytes = new Uint8Array([77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 0xE0, 77, 84, 114, 107, ...len, ...t]);
+  msgs = M.parseMidi(bytes); fileName = 'ode-to-joy';
+  newSong();
+};
+
+// ---------- settings ----------
+for (const id of ['hz', 'swap']) $(id).onchange = () => rebuild();
+function showLayout() {
+  const track = $('layout').value === 'track';
+  $('rowlabel').hidden = track;
+  $('layouthelp').textContent = track
+    ? 'Ride a minecart beside the music: lanes run straight along the rail, out and back. Bigger build, everything stays close to you.'
+    : 'Compact snake you stand next to; press the button. Sound comes from wherever the snake is playing.';
+  $('armhelp').textContent = track
+    ? 'Notes per lane per beat is 2 x arm length; bigger chords spill into another lane. Shorter arms keep lanes closer to the rail.'
+    : 'Row length is blocks before the snake turns. One beat holds 4 notes per arm block.';
+}
+$('layout').onchange = () => {
+  $('arm').value = $('layout').value === 'track' ? 4 : 7;
+  document.querySelector('output[for=arm]').textContent = $('arm').value;
+  showLayout(); rebuild(); resetView();
+};
+showLayout();
+for (const id of ['row', 'arm', 'transpose', 'sustain']) {
+  const out = document.querySelector(`output[for=${id}]`);
+  const show = () => { out.textContent = $(id).value; };
+  show();
+  $(id).oninput = () => { show(); clearTimeout(rebuild.t); rebuild.t = setTimeout(rebuild, 150); };
+}
+
+const muted = new Set(), offInst = new Set();          // unticked MIDI channels and note block instruments
+const instLabel = i => (i === 'harp' ? 'piano (harp)' : i.replace(/_/g, ' '));
+
+function newSong() {
+  for (const k in rules) delete rules[k];
+  muted.clear(); offInst.clear();
+  resetCut();
+  stop();
+  result = null;
+  rebuild();
+  // one instrument picker per channel that plays notes (known even if this song fails to build)
+  const box = $('channels');
+  box.textContent = '';
+  const chanList = [...M.readNotes(msgs).channels].sort((a, b) => a[0] - b[0]);
+  for (const [ch, prog] of chanList) {
+    const auto = M.autoInstrument(ch, prog);
+    const sel = document.createElement('select');
+    sel.add(new Option(ch === 9 ? 'Auto (drum kit)' : `Auto (${instLabel(auto)})`, ''));
+    for (const name of M.INSTR_ORDER) sel.add(new Option(instLabel(name), name));
+    sel.onchange = () => { if (sel.value) rules['ch' + (ch + 1)] = sel.value; else delete rules['ch' + (ch + 1)]; rebuild(); };
+    const box1 = document.createElement('input');
+    box1.type = 'checkbox'; box1.checked = true; box1.setAttribute('aria-label', `Include channel ${ch + 1}`);
+    box1.onchange = () => { if (box1.checked) muted.delete(ch); else muted.add(ch); sel.disabled = !box1.checked; rebuild(); };
+    const label = document.createElement('label'), name = document.createElement('span');
+    name.textContent = msgs.detected ? 'Detected' : `Ch ${ch + 1}`;
+    label.append(box1, name, sel);
+    label.title = ch === 9 ? 'Channel 10: drums' : `Channel ${ch + 1}: General MIDI program ${prog + 1}`;
+    box.append(label);
+  }
+  if (!chanList.length) box.innerHTML = '<small>No channels with notes.</small>';
+  $('g-inst').open = true;
+  resetView();
+}
+
+function rebuild() {
+  if (!msgs) return;
+  stop();
+  try {
+    const hz = +$('hz').value, arm = +$('arm').value;
+    const eff = { ...rules };
+    for (const ch of muted) eff['ch' + (ch + 1)] = 'off';
+    const swap = $('swap').checked && (msgs.detected ? DETECT_SWAP : true);
+    const { steps, rep } = M.readNotes(cutMsgs(msgs), eff, +$('transpose').value, hz, +$('sustain').value, swap, !!msgs.detected);
+    if (!steps.size && cutActive()) throw new Error('nothing left to build: the cut leaves no notes.');
+    const used = new Set(offInst);                      // instruments to list, unticked ones included
+    let unticked = 0;
+    for (const [tick, notes] of steps) {
+      for (const [key, [inst]] of notes) { used.add(inst); if (offInst.has(inst)) { notes.delete(key); unticked++; } }
+      if (!notes.size) steps.delete(tick);
+    }
+    $('legend').innerHTML = M.INSTR_ORDER.filter(i => used.has(i)).map(i =>
+      `<label><input type="checkbox" data-inst="${i}"${offInst.has(i) ? '' : ' checked'}><span style="--c:${COLORS[i]}">${instLabel(i)}</span></label>`).join('');
+    if (!steps.size && (muted.size || offInst.size)) throw new Error('nothing left to build: every part or instrument is unticked.');
+    const isTrack = $('layout').value === 'track';
+    let dropped = 0, build;
+    if (isTrack) build = M.buildTrack(steps, hz, arm);          // big chords spill into more lanes, nothing is dropped
+    else { dropped = M.budget(steps, 4 * arm); build = M.buildSong(steps, hz, +$('row').value, arm); }
+    const nbt = M.nbt(build);
+    const byTime = new Map();                          // song game tick -> note blocks playing then
+    for (const [k, gt] of build.noteGt) {
+      const [x, , z] = k.split(',').map(Number), st = build.blocks.get(k);
+      if (!byTime.has(gt)) byTime.set(gt, []);
+      byTime.get(gt).push([x, z, st.match(/instrument=(\w+)/)[1], +st.match(/note=(\d+)/)[1]]);
+    }
+    result = { build, nbt, timeline: [...byTime].sort((a, b) => a[0] - b[0]) };
+    const ticks = [...steps.keys()].sort((a, b) => a - b), busiest = ticks.reduce((a, t) => steps.get(t).size > steps.get(a).size ? t : a, ticks[0]);
+    const twoSnakes = [...build.blocks.values()].some(s => s.startsWith('sticky_piston'));
+    const lines = [`${rep.notes || 0} notes, ${build.fire.size} note blocks, ${((ticks.at(-1) - ticks[0]) / hz).toFixed(1)} s long`,
+      `Busiest beat: ${steps.get(busiest).size} notes at ${(busiest / hz).toFixed(2)} s`,
+      build.track ? `Minecart track: ${build.track.L} blocks each way, ${build.track.lanes} lane${build.track.lanes > 1 ? 's' : ''} (${build.track.even} on even ticks, ${build.track.odd} on odd ticks).`
+        : twoSnakes ? 'Two snakes (20 Hz): the button starts both.' : 'One snake.'];
+    if (build.track && build.track.lanes * build.track.spacing + 3 > 45) lines.push('The outer lanes are over 45 blocks from the rail: notes that far are hard to hear. Raise the arm length or thin out the notes.');
+    const say = (key, text) => { if (rep[key]) lines.push(`${text}: ${rep[key]}`); };
+    say('swapped instrument', 'Moved to another instrument to fit');
+    say('octave-shifted', 'Moved by octaves to fit');
+    say('sustain repeats', 'Sustain repeats added');
+    say('merged (same tick, same note)', 'Merged (same note, same tick)');
+    say('dropped (off)', 'Left out (part unticked)');
+    say('dropped (doubled after folding)', 'Left out (folded low note doubling one already playing)');
+    if (cutActive()) lines.push(`Cut: keeping ${cut.a.toFixed(1)} to ${cut.b.toFixed(1)} s${cut.list.length ? `, ${cut.list.length} section${cut.list.length > 1 ? 's' : ''} removed` : ''}, ${keptLength().toFixed(1)} s left`);
+    if (unticked) lines.push(`Left out (instrument unticked): ${unticked}`);
+    if (dropped) lines.push(`Dropped (beat too full, quietest first): ${dropped}`);
+    lines.push(`Size: ${nbt.size[0]} x ${nbt.size[1]} x ${nbt.size[2]} blocks (x, y, z), ${build.blocks.size} blocks placed`);
+    if (Math.max(nbt.size[0], nbt.size[2]) > 256) lines.push('Over 256 blocks on a side: it may be slow to paste.');
+    $('report').innerHTML = lines.map(l => `<div>${l}</div>`).join('');
+    const stacks = n => n >= 64 ? `${Math.floor(n / 64)} × 64${n % 64 ? ' + ' + (n % 64) : ''}` : String(n);
+    $('materials').innerHTML = '<table>' + [...M.materials(build)].map(([id, n]) =>
+      `<tr><td>${id === 'redstone_wire' ? 'redstone dust' : id.replace(/_/g, ' ')}</td><td>${n}</td><td>${stacks(n)}</td></tr>`).join('') + '</table>';
+    $('save').disabled = $('savefn').disabled = $('play').disabled = false;
+    drop.hidden = true;
+    status(`${fileName}: ready.`);
+  } catch (e) {
+    result = null;
+    $('save').disabled = $('savefn').disabled = $('play').disabled = true;
+    $('report').textContent = '';
+    $('materials').innerHTML = '<small>Nothing to count.</small>';
+    status('Could not build it: ' + e.message, true);
+  }
+  draw();
+}
+
+// ---------- saving ----------
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  status(`Saved ${name}`);
+}
+$('save').onclick = async () => {
+  if (result) download(new Blob([await M.gzip(result.nbt.bytes)], { type: 'application/octet-stream' }), fileName + '.schem');
+};
+$('savefn').onclick = () => {
+  const name = fileName.toLowerCase().replace(/[^a-z0-9_.-]+/g, '_') || 'song';   // function names must be lowercase
+  if (result) download(new Blob([M.mcfunction(result.build)], { type: 'text/plain' }), name + '.mcfunction');
+};
+
+// ---------- top-down map ----------
+const canvas = $('map'), ctx = canvas.getContext('2d');
+const cam = { x: 0, z: 0, s: 12 };                     // s = pixels per block, x/z = block at the screen center
+let playStep = -1;
+
+function topBlocks() {                                  // the block you would see from above in each column
+  if (!result) return [];
+  if (result.top) return result.top;
+  const top = new Map();
+  for (const [k, s] of result.build.blocks) {
+    const [x, y, z] = k.split(',').map(Number), key = x + ',' + z, cur = top.get(key);
+    if (!cur || y > cur.y) top.set(key, { x, y, z, s });
+  }
+  return (result.top = [...top.values()]);
+}
+
+function resetView() {
+  const blocks = topBlocks();
+  if (!blocks.length) return draw();
+  const xs = blocks.map(b => b.x), zs = blocks.map(b => b.z);
+  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  cam.x = (x0 + x1 + 1) / 2; cam.z = (z0 + z1 + 1) / 2;
+  cam.s = Math.max(2, Math.min(40, 0.9 * Math.min(canvas.clientWidth / (x1 - x0 + 1), canvas.clientHeight / (z1 - z0 + 1))));
+  draw();
+}
+$('reset').onclick = resetView;
+
+function draw() {
+  const dpr = devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  if (!result) return;
+  const s = cam.s, sx = x => (x - cam.x) * s + W / 2, sz = z => (z - cam.z) * s + H / 2;
+  const lit = new Set();
+  if (playStep >= 0) for (const [x, z] of result.timeline[playStep][1]) lit.add(x + ',' + z);
+  for (const b of topBlocks()) {
+    const px = sx(b.x), pz = sz(b.z);
+    if (px < -s || pz < -s || px > W || pz > H) continue;
+    const st = b.s, on = lit.has(b.x + ',' + b.z);
+    ctx.fillStyle = '#26262b';
+    ctx.fillRect(px, pz, s, s);                        // floor / block under it
+    if (st.startsWith('note_block')) {
+      const inst = st.match(/instrument=(\w+)/)[1];
+      ctx.fillStyle = on ? '#e6739f' : COLORS[inst];
+      ctx.fillRect(px + s * 0.08, pz + s * 0.08, s * 0.84, s * 0.84);
+    } else if (st.startsWith('redstone_wire')) {
+      ctx.fillStyle = on ? '#ff5a5a' : '#9e1f24';
+      const w = Math.max(1, s * 0.22), c = s / 2;
+      ctx.fillRect(px + c - w / 2, pz + c - w / 2, w, w);
+      const arms = { east: [c, c - w / 2, c, w], west: [0, c - w / 2, c, w], south: [c - w / 2, c, w, c], north: [c - w / 2, 0, w, c] };
+      for (const side in arms) if (st.includes(side + '=side')) { const [a, b2, cw, ch] = arms[side]; ctx.fillRect(px + a, pz + b2, cw, ch); }
+    } else if (st.startsWith('repeater')) {
+      ctx.fillStyle = '#7d7d84';
+      ctx.fillRect(px + s * 0.1, pz + s * 0.1, s * 0.8, s * 0.8);
+      const f = st.match(/facing=(\w+)/)[1], d = st.match(/delay=(\d)/)[1];
+      const [ox, oz] = { east: [-1, 0], west: [1, 0], south: [0, -1], north: [0, 1] }[f];   // output side
+      ctx.fillStyle = '#c4262d';
+      ctx.beginPath();
+      const c = s / 2;
+      ctx.moveTo(px + c + ox * c * 0.6, pz + c + oz * c * 0.6);
+      ctx.lineTo(px + c - ox * c * 0.4 - oz * c * 0.4, pz + c - oz * c * 0.4 - ox * c * 0.4);
+      ctx.lineTo(px + c - ox * c * 0.4 + oz * c * 0.4, pz + c - oz * c * 0.4 + ox * c * 0.4);
+      ctx.fill();
+      if (s >= 16) { ctx.fillStyle = '#fff'; ctx.font = `${Math.round(s * 0.4)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(d, px + c - ox * c * 0.1, pz + c - oz * c * 0.1); }
+    } else if (st.startsWith('stone_button')) {
+      ctx.fillStyle = '#f2f2f2'; ctx.fillRect(px + 1, pz + 1, s - 2, s - 2);
+      ctx.fillStyle = '#e6739f'; ctx.fillRect(px + s * 0.3, pz + s * 0.3, s * 0.4, s * 0.4);
+    } else if (st === 'white_concrete') {
+      ctx.fillStyle = '#f2f2f2'; ctx.fillRect(px + 1, pz + 1, s - 2, s - 2);
+    } else if (st.startsWith('powered_rail') || st.startsWith('rail')) {
+      ctx.fillStyle = st.startsWith('powered') ? '#c9a640' : '#9a9a9a';
+      if (st.includes('north_south')) ctx.fillRect(px + s * 0.35, pz, s * 0.3, s);
+      else if (st.includes('east_west')) ctx.fillRect(px, pz + s * 0.35, s, s * 0.3);
+      else ctx.fillRect(px + s * 0.2, pz + s * 0.2, s * 0.6, s * 0.6);
+    } else if (b.y === 1) {                             // second-snake starter: piston, log, leaves, observer, torch
+      ctx.fillStyle = '#7a5fa8'; ctx.fillRect(px + s * 0.12, pz + s * 0.12, s * 0.76, s * 0.76);
+    }
+  }
+  if (audio && audio.cart && result.build.track) {   // the minecart during the preview
+    const [cxp, side] = audio.cart, cpx = sx(cxp - 0.5), cpz = sz(side);
+    ctx.fillStyle = '#e6739f'; ctx.fillRect(cpx - s * 0.1, cpz - s * 0.1, s * 1.2, s * 1.2);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1, s * 0.08); ctx.strokeRect(cpx - s * 0.1, cpz - s * 0.1, s * 1.2, s * 1.2);
+  }
+}
+addEventListener('resize', () => { draw(); drawStrip(); });
+
+// ---------- cutting: keep one range, remove sections inside it, close the gaps ----------
+const cut = { a: 0, b: 0, len: 0, list: [] };          // seconds on the original song; list = [[from, to], ...]
+const songLength = list => { let t = 0; for (const m of list) t += m.time; return t; };
+const cutActive = () => cut.a > 0 || cut.b < cut.len || cut.list.length > 0;
+const inside = () => M.cutter(cut.a, cut.b, cut.list).inside;
+const keptLength = () => cut.b - cut.a - inside().reduce((s, [x, y]) => s + y - x, 0);
+
+function resetCut() {
+  cut.len = msgs ? songLength(msgs) : 0;
+  cut.a = 0; cut.b = cut.len; cut.list = [];
+  showCut();
+}
+
+const isCutOut = t => M.cutter(cut.a, cut.b, cut.list).isOut(t);
+const cutMsgs = list => (cutActive() ? M.cutter(cut.a, cut.b, cut.list).apply(list) : list);
+
+function showCut() {
+  const on = !!msgs && cut.len > 0;
+  $('stage').classList.toggle('cutting', on);
+  $('strip').hidden = !on;
+  $('addcut').disabled = $('resetcut').disabled = !on;
+  $('keepa').value = cut.a.toFixed(1); $('keepb').value = cut.b.toFixed(1);
+  $('keepa').max = $('keepb').max = cut.len.toFixed(1);
+  const box = $('cuts');
+  box.textContent = '';
+  cut.list.forEach((c, i) => {
+    const row = document.createElement('div');
+    row.className = 'cut';
+    const inp = k => { const el = document.createElement('input'); el.type = 'number'; el.step = '0.1'; el.min = '0'; el.value = c[k].toFixed(1);
+      el.setAttribute('aria-label', `Cut ${i + 1} ${k ? 'end' : 'start'}, seconds`);
+      el.onchange = () => { c[k] = Math.min(Math.max(+el.value || 0, 0), cut.len); if (c[0] > c[1]) c.reverse(); changed(); }; return el; };
+    const del = document.createElement('button');
+    del.textContent = 'Remove'; del.onclick = () => { cut.list.splice(i, 1); changed(); };
+    row.append('Cut', inp(0), 'to', inp(1), del);
+    box.append(row);
+  });
+  draw(); drawStrip();
+}
+function changed() { showCut(); clearTimeout(changed.t); changed.t = setTimeout(() => { rebuild(); resetView(); }, 150); }   // re-frame the shorter build
+
+$('keepa').onchange = () => { cut.a = Math.min(Math.max(+$('keepa').value || 0, 0), cut.b - 0.1); changed(); };
+$('keepb').onchange = () => { cut.b = Math.max(Math.min(+$('keepb').value || 0, cut.len), cut.a + 0.1); changed(); };
+$('addcut').onclick = () => { const m = (cut.a + cut.b) / 2; cut.list.push([m - 0.5, m + 0.5]); changed(); };
+$('resetcut').onclick = () => { resetCut(); rebuild(); resetView(); };
+
+const strip = $('strip'), sctx = strip.getContext('2d');
+function drawStrip() {
+  if (strip.hidden) return;
+  const dpr = devicePixelRatio || 1, W = strip.clientWidth, H = strip.clientHeight;
+  if (strip.width !== Math.round(W * dpr) || strip.height !== Math.round(H * dpr)) { strip.width = Math.round(W * dpr); strip.height = Math.round(H * dpr); }
+  sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  sctx.fillStyle = '#0b0b0c'; sctx.fillRect(0, 0, W, H);
+  const X = t => (t / cut.len) * (W - 16) + 8;
+  const bins = new Array(Math.max(1, Math.floor((W - 16) / 3))).fill(0);   // notes per 3 px of time
+  let t = 0;
+  for (const m of msgs) { t += m.time; if (m.type === 'note_on' && m.velocity > 0) bins[Math.min(bins.length - 1, Math.floor(t / cut.len * bins.length))]++; }
+  const peak = Math.max(1, ...bins);
+  bins.forEach((n, i) => {
+    const x = 8 + i * 3, tm = (i + 0.5) / bins.length * cut.len;
+    sctx.fillStyle = isCutOut(tm) ? '#3a3a40' : '#e6739f';
+    const h = n ? Math.max(2, (n / peak) * (H - 22)) : 0;
+    sctx.fillRect(x, H - 6 - h, 2, h);
+  });
+  sctx.fillStyle = '#00000099';                        // outside the keep range
+  sctx.fillRect(0, 0, X(cut.a), H); sctx.fillRect(X(cut.b), 0, W - X(cut.b), H);
+  for (const [x, y] of cut.list) {                     // removed sections
+    sctx.fillStyle = '#7a1f2a99'; sctx.fillRect(X(x), 0, Math.max(2, X(y) - X(x)), H);
+    sctx.fillStyle = '#ffb3b3'; sctx.font = '11px system-ui'; sctx.textAlign = 'center';
+    sctx.fillText('cut ×', (X(x) + X(y)) / 2, 12);
+  }
+  sctx.fillStyle = '#e6739f';                          // keep handles
+  for (const v of [cut.a, cut.b]) { sctx.fillRect(X(v) - 2, 0, 4, H); sctx.fillRect(X(v) - 6, H / 2 - 10, 12, 20); }
+  sctx.fillStyle = '#999'; sctx.font = '11px system-ui'; sctx.textAlign = 'left';
+  sctx.fillText('0 s', 10, 12); sctx.textAlign = 'right'; sctx.fillText(cut.len.toFixed(1) + ' s', W - 10, 12);
+}
+
+let sdrag = null;
+const stripTime = e => { const r = strip.getBoundingClientRect(); return Math.min(Math.max((e.clientX - r.left - 8) / (r.width - 16) * cut.len, 0), cut.len); };
+strip.addEventListener('pointerdown', e => {
+  if (!cut.len) return;
+  const r = strip.getBoundingClientRect(), px = e.clientX - r.left, X = v => (v / cut.len) * (r.width - 16) + 8, t = stripTime(e);
+  strip.setPointerCapture(e.pointerId);
+  if (Math.abs(px - X(cut.a)) < 8) sdrag = { kind: 'a' };
+  else if (Math.abs(px - X(cut.b)) < 8) sdrag = { kind: 'b' };
+  else sdrag = { kind: 'new', from: t, moved: false };
+});
+strip.addEventListener('pointermove', e => {
+  if (!sdrag) return;
+  const t = stripTime(e);
+  if (sdrag.kind === 'a') cut.a = Math.min(t, cut.b - 0.1);
+  else if (sdrag.kind === 'b') cut.b = Math.max(t, cut.a + 0.1);
+  else {
+    if (!sdrag.moved && Math.abs(t - sdrag.from) * (strip.clientWidth / cut.len) < 4) return;   // still a click
+    if (!sdrag.moved) { sdrag.moved = true; cut.list.push([sdrag.from, sdrag.from]); }
+    cut.list[cut.list.length - 1] = [Math.min(sdrag.from, t), Math.max(sdrag.from, t)];
+  }
+  drawStrip();
+});
+strip.addEventListener('pointerup', e => {
+  if (!sdrag) return;
+  const d = sdrag; sdrag = null;
+  if (d.kind === 'new' && !d.moved) {                  // a click: remove the cut under it, if any
+    const i = cut.list.findIndex(([x, y]) => d.from >= x && d.from <= y);
+    if (i < 0) return;
+    cut.list.splice(i, 1);
+  }
+  changed();
+});
+
+// pan and zoom, like pointbloom
+let drag = null;
+canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, cx: cam.x, cz: cam.z }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => {
+  if (drag) { cam.x = drag.cx - (e.clientX - drag.x) / cam.s; cam.z = drag.cz - (e.clientY - drag.y) / cam.s; draw(); }
+  showHover(e);
+});
+canvas.addEventListener('pointerup', () => { drag = null; });
+canvas.addEventListener('pointerleave', () => { $('hover').textContent = ''; });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left - r.width / 2, mz = e.clientY - r.top - r.height / 2;
+  const wx = cam.x + mx / cam.s, wz = cam.z + mz / cam.s;
+  cam.s = Math.max(1, Math.min(80, cam.s * Math.exp(-e.deltaY * 0.0015)));
+  cam.x = wx - mx / cam.s; cam.z = wz - mz / cam.s;
+  draw();
+}, { passive: false });
+addEventListener('keydown', e => {
+  if (e.target.closest('input, select, button, summary') || !result) return;
+  const step = 40 / cam.s, moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+  if (moves[e.key]) { cam.x += moves[e.key][0]; cam.z += moves[e.key][1]; }
+  else if (e.key === '+' || e.key === '=') cam.s = Math.min(80, cam.s * 1.25);
+  else if (e.key === '-') cam.s = Math.max(1, cam.s / 1.25);
+  else if (e.key === '0') return resetView();
+  else return;
+  e.preventDefault(); draw();
+});
+
+function showHover(e) {
+  if (!result) return;
+  const r = canvas.getBoundingClientRect();
+  const x = Math.floor(cam.x + (e.clientX - r.left - r.width / 2) / cam.s), z = Math.floor(cam.z + (e.clientY - r.top - r.height / 2) / cam.s);
+  const b = result.build.blocks;
+  const n = b.get(`${x},0,${z}`) || '', above = b.get(`${x},1,${z}`) || '';
+  let text = '';
+  if (n.startsWith('note_block')) {
+    const inst = n.match(/instrument=(\w+)/)[1], note = +n.match(/note=(\d+)/)[1], low = M.INSTR[inst].low;
+    text = `Note block: ${inst}, ${note} click${note === 1 ? '' : 's'}${low === null ? '' : ` (${pitchName(low + note)})`}, on ${M.INSTR[inst].block.replace(/\[.*/, '')}, plays at ${(result.build.noteGt.get(`${x},0,${z}`) / 20).toFixed(2)} s`;
+  } else if (above.startsWith('repeater')) text = `Repeater, ${above.match(/delay=(\d)/)[1]} tick delay`;
+  else if (above.startsWith('redstone_wire')) text = 'Redstone dust';
+  else if (above.startsWith('powered_rail')) text = x <= 1 ? 'Start rail: put the minecart here' : 'Powered rail (kept on by the redstone block under it)';
+  else if (above.startsWith('rail')) text = 'Rail';
+  else if (b.get(`${x},2,${z}`)) text = 'Start: press this button';
+  else if (above === 'white_concrete') text = 'Beat block: powers the arms beside it';
+  else if (above) text = `Second-snake starter: ${above.replace(/\[.*/, '').replace(/_/g, ' ')}`;
+  $('hover').textContent = text;
+}
+
+// ---------- preview ----------
+const WAVES = {
+  harp: 'triangle', bass: 'triangle', bell: 'sine', flute: 'sine', chime: 'sine', guitar: 'sawtooth', xylophone: 'sine',
+  iron_xylophone: 'sine', cow_bell: 'square', didgeridoo: 'sawtooth', bit: 'square', banjo: 'sawtooth', pling: 'triangle',
+  trumpet: 'sawtooth', trumpet_exposed: 'sawtooth', trumpet_weathered: 'sawtooth', trumpet_oxidized: 'sawtooth',
+};
+let audio = null;
+$('play').onclick = () => (audio ? stop() : play());
+
+function play() {
+  if (!result) return;
+  const ac = new AudioContext(), master = ac.createGain();
+  const comp = ac.createDynamicsCompressor();          // keeps big chords from clipping
+  master.gain.value = 0.35; master.connect(comp).connect(ac.destination);
+  const noise = ac.createBuffer(1, ac.sampleRate * 0.3, ac.sampleRate), nd = noise.getChannelData(0);
+  for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+  const cells = result.timeline, t0 = ac.currentTime + 0.15;
+  for (const [gt, notes] of cells) {
+    const at = t0 + gt / 20, vol = 0.25 / Math.sqrt(notes.length);
+    for (const [, , inst, note] of notes) {
+      const env = ac.createGain();
+      env.connect(master);
+      const low = M.INSTR[inst].low;
+      if (low === null) {                              // drums: filtered noise
+        const src = ac.createBufferSource(), f = ac.createBiquadFilter();
+        src.buffer = noise;
+        f.type = inst === 'hat' ? 'highpass' : inst === 'snare' ? 'bandpass' : 'lowpass';
+        f.frequency.value = inst === 'hat' ? 7000 : inst === 'snare' ? 1800 : 120 * Math.pow(2, note / 12);
+        src.connect(f).connect(env);
+        env.gain.setValueAtTime(vol * (inst === 'basedrum' ? 2.5 : 1), at);
+        env.gain.exponentialRampToValueAtTime(0.001, at + (inst === 'hat' ? 0.05 : 0.18));
+        src.start(at); src.stop(at + 0.3);
+      } else {
+        const o = ac.createOscillator();
+        o.type = WAVES[inst];
+        o.frequency.value = 440 * Math.pow(2, (low + note - 69) / 12);
+        const soft = ac.createBiquadFilter();           // rounds off the buzz of square and saw waves
+        soft.type = 'lowpass'; soft.frequency.value = Math.min(3000, o.frequency.value * 5); soft.Q.value = 0.3;
+        o.connect(soft).connect(env);
+        const len = ['flute', 'trumpet', 'trumpet_exposed', 'trumpet_weathered', 'trumpet_oxidized', 'didgeridoo'].includes(inst) ? 0.45 : 0.7;
+        env.gain.setValueAtTime(0, at);
+        env.gain.linearRampToValueAtTime(vol * (o.type === 'sine' || o.type === 'triangle' ? 1 : 0.5), at + 0.01);
+        env.gain.exponentialRampToValueAtTime(0.001, at + len);
+        o.start(at); o.stop(at + len + 0.05);
+      }
+    }
+  }
+  const end = t0 + cells.at(-1)[0] / 20 + 1;
+  audio = { ac, t0 };
+  $('play').textContent = 'Stop';
+  $('play').setAttribute('aria-pressed', 'true');
+  const frame = () => {
+    if (!audio || audio.ac !== ac) return;
+    if (ac.currentTime > end) return stop();
+    const now = (ac.currentTime - t0) * 20;
+    let i = -1;
+    while (i + 1 < cells.length && cells[i + 1][0] <= now) i++;
+    if (result.build.track) {                         // track: show the cart and keep it in view
+      const [cxp, side] = M.cartPos(Math.floor(now + M.TRACK_OFFSET), result.build.track.L);
+      const spotNow = Math.round(cxp * 2) + ':' + side;
+      if (i !== playStep || spotNow !== audio.cartSpot) { playStep = i; audio.cartSpot = spotNow; audio.cart = [cxp, side]; follow([[cxp - 0.5, side - 0.5]]); draw(); }
+    } else if (i !== playStep) { playStep = i; if (i >= 0 && cells[i][0] % 2 === 0) follow(cells[i][1]); draw(); }   // odd ticks are the second snake: following both would ping-pong
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+// keep the playing notes in view: recenter when they leave the middle 60% of the map (not while dragging)
+function follow(notes) {
+  if (drag) return;
+  const x = notes.reduce((a, n) => a + n[0], 0) / notes.length + 0.5, z = notes.reduce((a, n) => a + n[1], 0) / notes.length + 0.5;
+  const hw = canvas.clientWidth * 0.3 / cam.s, hh = canvas.clientHeight * 0.3 / cam.s;
+  if (Math.abs(x - cam.x) > hw || Math.abs(z - cam.z) > hh) { cam.x = x; cam.z = z; }
+}
+
+function stop() {
+  if (audio) { audio.ac.close(); audio = null; }
+  playStep = -1;
+  $('play').textContent = 'Play preview';
+  $('play').setAttribute('aria-pressed', 'false');
+  draw();
+}
+
+draw();
+</script>
+</body>
+</html>

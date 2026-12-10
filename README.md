@@ -1,0 +1,100 @@
+# MidiBlock
+
+**Try it: https://midiblock.vercel.app**
+
+Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block build. Save it as a schematic and paste it with WorldEdit or Litematica, or place it with a datapack function. Everything runs in your browser: no server, no account, no API key, and your files are never uploaded.
+
+## What you can do
+
+**Start**
+- Drop in a MIDI file, or try the built-in example.
+- Drop in an audio or video file (mp3, wav, mp4, webm and more). Spotify's Basic Pitch model detects the notes as one piano part.
+
+**Pick a layout**
+- **Minecart track** (default): sit in the cart, press the button, and ride beside the notes as they play, out and back. Fast parts are spread over lanes side by side.
+- **Snake**: a compact build you stand next to and start with a button.
+
+**Shape the song**
+- Pick a note block instrument for each MIDI part, or untick parts and instruments to leave them out.
+- Transpose, 20 Hz or 10 Hz timing, sustain for held notes.
+- Notes outside an instrument's two octaves move to a related instrument, or by octaves.
+- Cut it: keep one range and remove sections, on a timeline under the map.
+- For detected audio: strictness, chord snapping, a quiet-note cutoff and a max-notes-at-once limit.
+
+**Check it**
+- A top-down map of the build. Hover a block to see what it is and when it plays.
+- A preview with simple browser tones. On the track, a cart moves along the map.
+- A report of moved, merged and dropped notes, and a materials list in stacks.
+
+**Save**
+- A Sponge `.schem` (v3) for WorldEdit and Litematica.
+- A `.mcfunction` of setblock commands, for servers without mods.
+
+## Riding the track
+
+1. Paste the build and put a minecart on the rail next to the white block with the button.
+2. Get in and press the button.
+3. Don't press W while riding: it pushes the cart ahead of the music.
+
+## Python version
+
+The same generator as a command line tool, with the same output as the website for MIDI files:
+
+    pip install mido numpy onnxruntime
+    python midi2nb.py song.mid
+    python midi2nb.py clip.mp3 --strictness standard --save-midi
+    python midi2nb.py song.mid --layout snake --keep 4-30 --cut 12-14 --mcfunction
+
+- Audio and video need [ffmpeg](https://ffmpeg.org) on the PATH. The model downloads once into `~/.cache/midiblock`.
+- `python midi2nb.py --help` lists every option.
+
+## Run it
+
+The website is plain static files in `web/`. Serve the folder and open it:
+
+    python -m http.server 8000 --directory web
+
+Then go to http://localhost:8000.
+
+Tests:
+- `python test_midi2nb.py`: checks timing, wiring, cutting, both layouts and detection.
+- `node web/test.mjs`: checks that the website builds exactly the same files as the Python version.
+
+## How it was tested
+
+- Builds were placed in a real Minecraft 26.3 server with the `.mcfunction` export. Every note block fired once, on its expected game tick, with the expected instrument.
+- On the track, a real minecart was beside each note when it played: usually within 1 block, at most about 3 at the turn.
+- The minecart speed (8 blocks/s) was measured in the same server.
+
+## Limits
+
+**Pasting**
+- WorldEdit and Litematica pasting has not been tested yet.
+
+**Sound**
+- Notes are rounded to 0.05 s (20 Hz) or 0.1 s (10 Hz).
+- On the track, notes on odd game ticks sit in the outer lanes, so they can sound quieter.
+- The preview uses browser tones, not Minecraft's sounds.
+
+**Detection**
+- Works best on one clear instrument or voice. Full songs with drums and singing come out messy.
+- It can't tell instruments apart, so everything becomes one part.
+
+**Size**
+- Long or busy songs make big builds. The track is as long as half the song at 8 blocks/s.
+
+## Built with
+
+- [Basic Pitch](https://github.com/spotify/basic-pitch) and [basic-pitch-ts](https://github.com/spotify/basic-pitch-ts) by Spotify, with [TensorFlow.js](https://github.com/tensorflow/tfjs), loaded from jsDelivr (Apache-2.0)
+- The Python note detection is adapted from Basic Pitch's code (Apache-2.0, see [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt))
+- [mido](https://github.com/mido/mido) (MIT), [numpy](https://numpy.org) (BSD), [onnxruntime](https://github.com/microsoft/onnxruntime) (MIT)
+- Instrument blocks and ranges from the [Minecraft Wiki](https://minecraft.wiki/w/Note_Block)
+- Example song: Ode to Joy (Beethoven, public domain)
+
+Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE). You may use, change and share the code for noncommercial purposes. Selling it or using it commercially is not allowed.
+
+The libraries and models listed above have their own licenses.
