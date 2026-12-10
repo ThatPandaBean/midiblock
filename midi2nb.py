@@ -151,11 +151,14 @@ def cut_messages(messages, a, b, cuts):
     return out
 
 
-def read_notes(path, rules, transpose=0, hz=10, sustain=0.0, swap=True, keep=None, cuts=(), drop_doubled=False):
+def read_notes(path, rules, transpose=0, hz=10, sustain=0.0, swap=True, keep=None, cuts=(), drop_doubled=False, level="advanced"):
     """path: a MIDI file, or a list of mido messages (as detect_audio makes). Returns ({tick: {(instrument, note): priority}}, report). One tick = 1/hz s.
     Priority is the velocity (half of it for sustain repeats), used to drop notes from a full beat.
-    keep=(a, b) and cuts=[(x, y), ...] cut the song first (seconds)."""
+    keep=(a, b) and cuts=[(x, y), ...] cut the song first (seconds). level: see LEVELS."""
     import mido
+    lv, own_swap = LEVELS.get(level), swap             # parts you set yourself keep the usual swapping
+    if lv and swap:                                     # the level's instruments, keeping every pitch
+        swap = lv["swap"] if swap is True else lv["detect"]
     prog = [0] * 16
     t = 0.0
     held = defaultdict(list)                     # (channel, pitch) -> indexes into hits, oldest first
@@ -178,11 +181,14 @@ def read_notes(path, rules, transpose=0, hz=10, sustain=0.0, swap=True, keep=Non
         ch = msg.channel
         inst = rules.get(f"ch{ch + 1}") or rules.get(f"prog{prog[ch] + 1}")
         how = None
+        auto, held_long = inst is None, False
         if inst is None and ch == 9:
             inst, note = DATA["drum_default"]
             for lo, hi, i, n in DATA["drums"]:
                 if lo <= msg.note <= hi:
                     inst, note = i, n
+            if lv and INSTR[inst]["low"] is not None:   # a pitched drum sound (cow bell): same pitch, level's instrument
+                inst, note, how = place_pitch(lv["family"].get(inst, lv["base"]), INSTR[inst]["low"] + note, swap)
         else:
             if inst is None:
                 inst = next(i for lo, hi, i in DATA["programs"] if lo <= prog[ch] <= hi)
@@ -192,12 +198,15 @@ def read_notes(path, rules, transpose=0, hz=10, sustain=0.0, swap=True, keep=Non
             if INSTR[inst]["low"] is None:
                 note = INSTR[inst]["note"]
             else:
-                inst, note, how = place_pitch(inst, msg.note + transpose, swap)
+                if lv and auto:                         # held notes of a part that sustains still re-strike
+                    held_long = inst in DATA["sustained"]
+                    inst = lv["family"].get(inst, lv["base"])
+                inst, note, how = place_pitch(inst, msg.note + transpose, swap if auto else own_swap)
                 if how:
                     rep[how] += 1
         rep["notes"] += 1
         held[(ch, msg.note)].append(len(hits))
-        hits.append([t, t, inst, note, msg.velocity, how == "octave-shifted"])
+        hits.append([t, t, inst, note, msg.velocity, how == "octave-shifted", held_long or inst in DATA["sustained"]])
     if drop_doubled:
         # a note moved by octaves is left out while the same note block note is already sounding unmoved
         # (so folded-up bass notes don't double and smear the melody)
@@ -218,9 +227,9 @@ def read_notes(path, rules, transpose=0, hz=10, sustain=0.0, swap=True, keep=Non
             rep["merged (same tick, same note)"] += 1
         steps[tick][key] = max(prio, steps[tick].get(key, 0))
 
-    for start, end, inst, note, vel, _ in hits:
+    for start, end, inst, note, vel, _, sustains in hits:
         add(start, inst, note, vel)
-        if sustain > 0 and inst in DATA["sustained"]:
+        if sustain > 0 and sustains:
             k = 1
             while start + k * sustain < end - 0.05:
                 add(start + k * sustain, inst, note, vel / 2)
@@ -245,7 +254,21 @@ FRAMES_PER_WINDOW = 172                        # model output frames per window 
 # onset threshold, frame threshold, shortest note in frames; "standard" is Basic Pitch's own default
 STRICTNESS = {"loose": (0.25, 0.25, 5), "medium-loose": (0.4, 0.3, 8), "standard": (0.5, 0.3, 11),
               "medium-strict": (0.6, 0.35, 11), "strict": (0.7, 0.4, 11)}
-DETECT_SWAP = {**DATA["swap"], "harp": ["bell"]}   # detected piano: low notes fold into piano range, high go to bell
+DETECT_SWAP = {**DATA["swap"], "harp": ["bell"]}
+# Levels: fewer different instruments to gather, every note still at its own pitch. An automatic instrument is
+# replaced by its family's, then a note outside that one's two octaves goes to another of the level's instruments.
+# (A part you set yourself keeps your choice.) Together bass, piano and the high one cover F#1 to F#7.
+LEVELS = {
+    "beginner": {"family": {}, "base": "harp", "swap": {"harp": ["bass", "xylophone"]}, "detect": {"harp": ["xylophone"]}},
+    "intermediate": {"family": {"harp": "harp", "bass": "bass", "didgeridoo": "bass", "guitar": "guitar", "banjo": "guitar",
+                                "flute": "flute", "trumpet": "flute", "trumpet_exposed": "flute", "trumpet_weathered": "flute",
+                                "trumpet_oxidized": "flute", "bit": "harp", "pling": "harp", "iron_xylophone": "harp",
+                                "bell": "bell", "chime": "bell", "cow_bell": "bell", "xylophone": "xylophone"},
+                     "base": "harp",
+                     "swap": {"harp": ["bass", "bell"], "bass": ["harp", "bell"], "guitar": ["bass", "harp", "bell"],
+                              "flute": ["harp", "bass", "bell"], "bell": ["harp", "bass"], "xylophone": ["harp", "bass"]},
+                     "detect": {"harp": ["bell"]}},
+}   # detected piano: low notes fold into piano range, high go to bell
 
 
 def model_path():
@@ -1445,6 +1468,9 @@ def main(argv=None):
     p.add_argument("--instrument-block", action="append", default=[], metavar="INSTRUMENT=BLOCK",
                    help="block under an instrument's note blocks, e.g. bass=spruce_planks (repeatable; see nbdata.json)")
     p.add_argument("--transpose", type=int, default=0, help="semitones, not applied to drums")
+    p.add_argument("--level", choices=("beginner", "intermediate", "advanced"), default="advanced",
+                   help="fewer instruments, every note at its pitch: beginner = piano, bass, xylophone and drums; "
+                        "intermediate adds guitar, flute and bell; advanced = every instrument")
     p.add_argument("--hz", type=int, choices=(10, 20), default=20, help="timing: 20 adds a second snake for odd game ticks")
     p.add_argument("--sustain", type=float, default=0.5, help="replay held wind/brass/synth notes every N seconds (0 = off)")
     p.add_argument("--no-swap", action="store_true", help="move out-of-range notes by octaves instead of swapping instrument")
@@ -1490,7 +1516,7 @@ def main(argv=None):
             print(f"saved the detected notes as {Path(a.out or a.midi).with_suffix('.mid')}")
         swap = swap and DETECT_SWAP
     steps, rep = read_notes(source, load_overrides(a.map), a.transpose, a.hz, a.sustain, swap, a.keep, a.cut,
-                            drop_doubled=source is not a.midi)
+                            drop_doubled=source is not a.midi, level=a.level)
     if not steps and (a.keep or a.cut):
         sys.exit("nothing left to build: the cut leaves no notes")
     if a.keep or a.cut:

@@ -221,6 +221,15 @@ if __name__ == "__main__":
             assert b.blocks[(-3, 2, -2)].startswith("lever") and "gravel" in m.materials(b)
             print(f"ok loop {hz} Hz, row {row}: the song repeats every {b.loop_period / 20:.2f} s ({span / 20:.2f} s of notes)")
         m.set_blocks()
+        # levels: fewer instruments, but the same pitches at the same moments
+        def sounds(st):
+            return {(tk, m.INSTR[i]["low"] + n if m.INSTR[i]["low"] is not None else i + str(n)) for tk, v in st.items() for i, n in v}
+        ref = m.read_notes(mid, {}, hz=20, sustain=0.5)[0]
+        for level, allowed in (("beginner", {"harp", "bass", "xylophone"}), ("intermediate", {"harp", "bass", "xylophone", "guitar", "flute", "bell"})):
+            st = m.read_notes(mid, {}, hz=20, sustain=0.5, level=level)[0]
+            pitched = {i for v in st.values() for i, n in v if m.INSTR[i]["low"] is not None}
+            assert pitched <= allowed and sounds(st) == sounds(ref), (level, pitched - allowed)
+        print("ok levels: beginner and intermediate play every pitch of advanced at the same moments")
         # reuse repeats: a section played 3 times in a row becomes one ring whose note blocks play 3 times
         steps, rep = m.read_notes(mid, {}, hz=10)
         m.budget(steps, 14)

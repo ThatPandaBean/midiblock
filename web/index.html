@@ -135,6 +135,8 @@
     <label id="rowlabel" hidden>Row length <input id="row" type="range" min="16" max="96" step="4" value="32"><output for="row"></output></label>
     <label>Arm length <input id="arm" type="range" min="1" max="13" value="4"><output for="arm"></output></label>
     <small id="armhelp"></small>
+    <label>Level <input id="level" type="range" min="0" max="2" value="2"><output for="level"></output></label>
+    <small>How many different instruments to gather. Every level keeps every note at its own pitch and time. Beginner: piano, bass, xylophone and drums. Intermediate: adds guitar, flute and bell. Advanced: every instrument. A part you pick yourself keeps your choice.</small>
     <label>Transpose <input id="transpose" type="range" min="-24" max="24" value="0"><output for="transpose"></output></label>
     <small>Semitones. Drums are not moved.</small>
     <label>Timing <select id="hz"><option value="20">20 Hz (2 snakes)</option><option value="10">10 Hz (1 snake)</option></select></label>
@@ -636,9 +638,10 @@ $('layout').onchange = () => {
   showLayout(); rebuild(); resetView();
 };
 showLayout();
-for (const id of ['row', 'arm', 'transpose', 'sustain']) {
+const LEVEL_NAMES = ['beginner', 'intermediate', 'advanced'];
+for (const id of ['row', 'arm', 'transpose', 'sustain', 'level']) {
   const out = document.querySelector(`output[for=${id}]`);
-  const show = () => { out.textContent = $(id).value; };
+  const show = () => { out.textContent = id === 'level' ? LEVEL_NAMES[+$(id).value] : $(id).value; };
   show();
   $(id).oninput = () => { show(); clearTimeout(rebuild.t); rebuild.t = setTimeout(rebuild, 150); };
 }
@@ -686,7 +689,7 @@ function rebuild() {
     const eff = { ...rules };
     for (const ch of muted) eff['ch' + (ch + 1)] = 'off';
     const swap = $('swap').checked && (msgs.detected ? DETECT_SWAP : true);
-    const { steps, rep } = M.readNotes(cutMsgs(msgs), eff, +$('transpose').value, hz, +$('sustain').value, swap, !!msgs.detected);
+    const { steps, rep } = M.readNotes(cutMsgs(msgs), eff, +$('transpose').value, hz, +$('sustain').value, swap, !!msgs.detected, LEVEL_NAMES[+$('level').value]);
     if (!steps.size && cutActive()) throw new Error('nothing left to build: the cut leaves no notes.');
     const used = new Set(offInst);                      // instruments to list, unticked ones included
     let unticked = 0;

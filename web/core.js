@@ -220,7 +220,23 @@ function autoInstrument(channel, program) {
 
 // rules: { ch3: 'banjo', prog57: 'trumpet', ch10: 'off' } like the Python overrides file (1-based).
 // steps: Map(tick of 1/hz s -> Map('inst|note' -> [inst, note, priority]))
-function readNotes(msgs, rules = {}, transpose = 0, hz = 10, sustain = 0, swap = true, dropDoubled = false) {
+// Levels (same as ../midi2nb.py LEVELS): fewer different instruments, every note still at its own pitch
+const LEVELS = {
+  beginner: { family: {}, base: 'harp', swap: { harp: ['bass', 'xylophone'] }, detect: { harp: ['xylophone'] } },
+  intermediate: {
+    family: { harp: 'harp', bass: 'bass', didgeridoo: 'bass', guitar: 'guitar', banjo: 'guitar', flute: 'flute', trumpet: 'flute',
+      trumpet_exposed: 'flute', trumpet_weathered: 'flute', trumpet_oxidized: 'flute', bit: 'harp', pling: 'harp', iron_xylophone: 'harp',
+      bell: 'bell', chime: 'bell', cow_bell: 'bell', xylophone: 'xylophone' },
+    base: 'harp',
+    swap: { harp: ['bass', 'bell'], bass: ['harp', 'bell'], guitar: ['bass', 'harp', 'bell'], flute: ['harp', 'bass', 'bell'],
+      bell: ['harp', 'bass'], xylophone: ['harp', 'bass'] },
+    detect: { harp: ['bell'] },
+  },
+};
+
+function readNotes(msgs, rules = {}, transpose = 0, hz = 10, sustain = 0, swap = true, dropDoubled = false, level = 'advanced') {
+  const lv = LEVELS[level], ownSwap = swap;            // parts you set yourself keep the usual swapping
+  if (lv && swap) swap = swap === true ? lv.swap : lv.detect;   // the level's instruments, keeping every pitch
   const prog = new Array(16).fill(0);
   const rep = {};
   const add1 = (k, v = 1) => { rep[k] = (rep[k] || 0) + v; };
@@ -239,20 +255,27 @@ function readNotes(msgs, rules = {}, transpose = 0, hz = 10, sustain = 0, swap =
     const ch = msg.channel;
     if (!channels.has(ch)) channels.set(ch, prog[ch]);
     let inst = rules['ch' + (ch + 1)] || rules['prog' + (prog[ch] + 1)] || null, note, how = null;
+    const auto = inst === null;
+    let heldLong = false;
     if (inst === null && ch === 9) {
       [inst, note] = DATA.drum_default;
       for (const [lo, hi, i, n] of DATA.drums) if (lo <= msg.note && msg.note <= hi) { inst = i; note = n; }
+      if (lv && INSTR[inst].low !== null) [inst, note, how] = placePitch(lv.family[inst] || lv.base, INSTR[inst].low + note, swap);   // a pitched drum sound
     } else {
       if (inst === null) inst = DATA.programs.find(([lo, hi]) => lo <= prog[ch] && prog[ch] <= hi)[2];
       if (inst === 'off') { add1('dropped (off)'); continue; }
       if (INSTR[inst].low === null) note = INSTR[inst].note;
-      else { [inst, note, how] = placePitch(inst, msg.note + transpose, swap); if (how) add1(how); }
+      else {
+        if (lv && auto) { heldLong = DATA.sustained.includes(inst); inst = lv.family[inst] || lv.base; }   // held notes still re-strike
+        [inst, note, how] = placePitch(inst, msg.note + transpose, auto ? swap : ownSwap);
+        if (how) add1(how);
+      }
     }
     add1('notes');
     const key = ch + ',' + msg.note;
     if (!held.has(key)) held.set(key, []);
     held.get(key).push(hits.length);
-    hits.push([t, t, inst, note, msg.velocity, how === 'octave-shifted']);
+    hits.push([t, t, inst, note, msg.velocity, how === 'octave-shifted', heldLong || DATA.sustained.includes(inst)]);
   }
   let kept = hits;
   if (dropDoubled) {                                    // a folded note is left out while the same note sounds unmoved
@@ -269,9 +292,9 @@ function readNotes(msgs, rules = {}, transpose = 0, hz = 10, sustain = 0, swap =
     if (s.has(key)) add1('merged (same tick, same note)');
     s.set(key, [inst, note, Math.max(prio, s.has(key) ? s.get(key)[2] : 0)]);
   };
-  for (const [start, end, inst, note, vel] of kept) {
+  for (const [start, end, inst, note, vel, , sustains] of kept) {
     add(start, inst, note, vel);
-    if (sustain > 0 && DATA.sustained.includes(inst)) {
+    if (sustain > 0 && sustains) {
       for (let k = 1; start + k * sustain < end - 0.05; k++) { add(start + k * sustain, inst, note, vel / 2); add1('sustain repeats'); }
     }
   }

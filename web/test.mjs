@@ -35,10 +35,10 @@ import midi2nb as m, test_midi2nb as t
 tmp = ${JSON.stringify(tmp)}
 t.make_test_midi(os.path.join(tmp, 'song.mid'))
 out = []
-for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop, compact in json.loads(sys.argv[1]):
+for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop, compact, level in json.loads(sys.argv[1]):
     m.set_blocks(*blk)
     try:
-        steps, rep = m.read_notes(os.path.join(tmp, name), rules, tr, hz, sus, swap, keep, cuts, dd)
+        steps, rep = m.read_notes(os.path.join(tmp, name), rules, tr, hz, sus, swap, keep, cuts, dd, level)
         if lay == 'track':
             b = m.build_track(steps, hz, arm)
         else:
@@ -108,16 +108,25 @@ cases.push(                                            // reuse repeats: rings f
   ['song.mid', {}, 0, 32, 7, 20, 0.5, true, null, [], false, 'snake', [null, null, null], false, true],   // two snakes: no rings
   ['hand.mid', {}, 0, 32, 7, 10, 0, true, null, [], false, 'snake', [null, null, null], false, true],
 );
+for (const c of cases) c.push('advanced');
+cases.push(                                            // levels: fewer instruments, same pitches
+  ['song.mid', {}, 0, 32, 7, 20, 0.5, true, null, [], false, 'snake', [null, null, null], false, false, 'beginner'],
+  ['song.mid', {}, 0, 32, 7, 20, 0.5, true, null, [], false, 'snake', [null, null, null], false, false, 'intermediate'],
+  ['song.mid', {}, 0, 0, 4, 20, 0.5, true, null, [], false, 'track', [null, null, null], false, false, 'beginner'],
+  ['song.mid', { ch1: 'banjo' }, -5, 32, 7, 10, 0.5, true, null, [], false, 'snake', [null, null, null], false, false, 'beginner'],   // your pick wins
+  ['song.mid', {}, 0, 32, 7, 20, 0.5, FOLD, null, [], true, 'snake', [null, null, null], false, false, 'beginner'],   // detected audio
+  ['hand.mid', {}, 3, 32, 7, 20, 0.5, false, null, [], false, 'snake', [null, null, null], false, false, 'intermediate'],
+);
 const ref = JSON.parse(execFileSync('python', ['-c', py, JSON.stringify(cases)], { encoding: 'utf8', maxBuffer: 1 << 28 }));
 
-for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop, compact]] of cases.entries()) {
+for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop, compact, level]] of cases.entries()) {
   const r = ref[i];
   let mine;
   M.setBlocks(...blk);
   try {
     let msgs = M.parseMidi(new Uint8Array(readFileSync(join(tmp, name))));
     if (keep || cuts.length) msgs = M.cutter(...(keep || [0, Infinity]), cuts).apply(msgs);
-    const { steps, rep } = M.readNotes(msgs, rules, tr, hz, sus, swap, dd);
+    const { steps, rep } = M.readNotes(msgs, rules, tr, hz, sus, swap, dd, level);
     let b;
     if (lay === 'track') b = M.buildTrack(steps, hz, arm);
     else {

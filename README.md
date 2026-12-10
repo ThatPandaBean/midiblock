@@ -15,6 +15,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 - **Snake**: a compact build you stand next to and start with a button. At 20 Hz its two parts (even and odd game ticks) run side by side, turning together. Rows are packed with 3 empty blocks between them; one beat holds 2 notes per arm block (14 by default). Add a loop lever and the song repeats until you turn it off. Tick Reuse repeats and a section played two or more times in a row is built once, as a ring that plays it again (one snake only: 10 Hz, or songs with no odd-tick notes).
 
 **Shape the song**
+- Pick a level: Beginner (piano, bass, xylophone and drums), Intermediate (adds guitar, flute and bell) or Advanced (every instrument). Every level keeps every note at its own pitch and time; fewer levels just mean fewer different blocks to gather.
 - Pick a note block instrument for each MIDI part, or untick parts and instruments to leave them out.
 - Transpose, 20 Hz or 10 Hz timing, sustain for held notes.
 - Notes outside an instrument's two octaves move to a related instrument, or by octaves.
