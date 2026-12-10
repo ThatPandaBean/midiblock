@@ -1044,8 +1044,12 @@ function play() {
   const noise = ac.createBuffer(1, ac.sampleRate * 0.3, ac.sampleRate), nd = noise.getChannelData(0);
   for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
   const cells = result.timeline, t0 = ac.currentTime + 0.15;
-  for (const [gt, notes] of cells) {
-    const at = t0 + gt / 20, vol = 0.25 / Math.sqrt(notes.length);
+  // make each note's sound only shortly before it plays: thousands of them connected at once are more than the
+  // browser can mix live (a long song then plays silent)
+  let next = 0;
+  const schedule = () => {
+  for (; next < cells.length && t0 + cells[next][0] / 20 < ac.currentTime + 3; next++) {   // 3 s: timers slow to 1 s in background tabs
+    const [gt, notes] = cells[next], at = t0 + gt / 20, vol = 0.25 / Math.sqrt(notes.length);
     for (const [, , inst, note] of notes) {
       const env = ac.createGain();
       env.connect(master);
@@ -1074,6 +1078,9 @@ function play() {
       }
     }
   }
+  };
+  schedule();
+  const timer = setInterval(() => { if (!audio || audio.ac !== ac) return clearInterval(timer); schedule(); }, 250);
   const end = t0 + cells.at(-1)[0] / 20 + 1;
   audio = { ac, t0 };
   $('play').textContent = 'Stop';
