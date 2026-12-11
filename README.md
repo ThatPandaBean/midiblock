@@ -9,6 +9,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 **Start**
 - Drop in a MIDI file, or try the built-in example.
 - Drop in an audio or video file (mp3, wav, mp4, webm and more). Spotify's Basic Pitch model detects the notes as one piano part.
+- Record from your microphone: sing, hum or play, press Stop, and the notes are detected the same way. A recording is one instrument (piano, or whichever you pick); the whole tune moves by octaves to fit it, and you can save the recording.
 
 **Pick a layout**
 - **Minecart track** (default): sit in the cart, press the button, and ride beside the notes as they play, out and back. Fast parts are spread over more lanes, stacked upward in levels of 2 like shelves (4 blocks apart), so every note stays close to the rail.
