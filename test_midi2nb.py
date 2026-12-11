@@ -154,6 +154,39 @@ def run_checks(b, steps):
     return notes
 
 
+def make_test_nbs(path, version=5):
+    """A Note Block Studio song (version 0 = the classic format): piano with notes out of range and a fine pitch,
+    guitar on a quiet layer, drums with keys outside their two octaves, a custom sound, two notes in one tick."""
+    import struct
+    text = lambda t: struct.pack("<i", len(t.encode())) + t.encode()
+    vanilla = 16
+    notes = []                                    # (tick, layer, instrument, key, velocity, fine pitch)
+    for i, key in enumerate([33, 40, 45, 52, 57, 20, 70, 45]):
+        notes.append((2 * i, 0, 0, key, 100, 100 if i == 7 else 0))
+    for i in range(12):
+        notes += [(16 + i, 1, 5, 40 + i % 5, 80, 0), (16 + 2 * i, 2, 2 if i % 2 else 3, [10, 50, 80][i % 3], 100, 0)]
+    notes += [(40, 0, vanilla, 45, 100, 0), (40, 3, 7, 60, 100, 0), (44, 0, 15, 45, 60, -200)]
+    head = struct.pack("<hBBh", 0, version, vanilla, 50) if version else struct.pack("<h", 50)   # classic: length first
+    head += struct.pack("<h", 4) + text("Test Song") + text("me") + text("Nobody") + text("")
+    head += struct.pack("<hBBB", 1000, 0, 1, 4) + struct.pack("<5i", 0, 0, 0, 0, 0) + text("")
+    if version >= 4:
+        head += struct.pack("<BBh", 0, 0, 0)
+    body, tick = b"", -1
+    for t in sorted({n[0] for n in notes}):
+        body += struct.pack("<h", t - tick); tick = t
+        layer = -1
+        for n in sorted((n for n in notes if n[0] == t), key=lambda n: n[1]):
+            body += struct.pack("<hBB", n[1] - layer, n[2] if version or n[2] < 10 else 0, n[3]); layer = n[1]
+            if version >= 4:
+                body += struct.pack("<BBh", n[4], 100, n[5])
+        body += struct.pack("<h", 0)
+    body += struct.pack("<h", 0)
+    for vol in (100, 40, 100, 100):               # layers: name, (lock), volume, (stereo)
+        body += text("") + (b"\0" if version >= 4 else b"") + bytes([vol]) + (b"\x64" if version >= 2 else b"")
+    body += bytes([1]) + text("Custom") + text("x.ogg") + bytes([57, 0])   # one custom sound, an octave up
+    Path(path).write_bytes(head + body)
+
+
 if __name__ == "__main__":
     assert m.fit("harp", 24) == (6, True) and m.fit("harp", 66) == (12, False)
     assert m.place_pitch("harp", 40) == ("bass", 10, "swapped instrument")      # below guitar too, so bass
@@ -164,11 +197,28 @@ if __name__ == "__main__":
     assert m.join_held(held, m.JOIN["quieter"])[0] == (0.2, 0.62, 37, .6) and m.join_held(held, None) == held
     snapped = m.snap_chords([(1.00, 2, 60, .5), (1.04, 2, 64, .5), (1.07, 2, 67, .5), (1.50, 2, 72, .5)], 0.06)
     assert [n[0] for n in snapped] == [1.00, 1.00, 1.07, 1.50], snapped     # 1.07 is 70 ms after the group's start
+    line = [(0, 1, 72, .5), (0, 2, 60, .5), (0.5, 1, 64, .5), (1, 2, 76, .5), (1.5, 2, 67, .5)]
+    assert m.melody_only(line) == [(0, 1, 72, .5), (1, 2, 76, .5)]   # under a higher note: dropped
     s = {0: {("harp", 1): 90, ("harp", 2): 40, ("bass", 3): 45.0}}
     assert m.budget(s, 2) == 1 and s[0] == {("harp", 1): 90, ("bass", 3): 45.0}
     with tempfile.TemporaryDirectory() as tmp:
         mid = Path(tmp, "t.mid")
         make_test_midi(mid)
+        # Note Block Studio songs: each instrument is its own part, exact notes, drum clicks folded into range
+        for version in (5, 0):
+            make_test_nbs(Path(tmp, "t.nbs"), version)
+            msgs, title = m.read_nbs(Path(tmp, "t.nbs").read_bytes())
+            assert title == "Nobody - Test Song", title
+            ons = [x for x in msgs if x.type == "note_on"]
+            assert len(ons) == 35 and abs(sum(x.time for x in msgs) - 4.4) < 1e-9, (len(ons), sum(x.time for x in msgs))
+            steps, rep2 = m.read_notes(Path(tmp, "t.nbs"), {}, 0, 10, 0, False)
+            got = {i for v in steps.values() for i, n in v}
+            assert {"harp", "guitar", "snare", "basedrum"} <= got, got
+            assert all(0 <= n <= 24 for v in steps.values() for i, n in v), steps
+            assert ("harp", 0) in steps[0] and ("harp", 7) in steps[2], (steps[0], steps[2])
+            if version:
+                assert ("harp", 13) in steps[14] and ("harp", 24) in steps[40] and ("bell", 15) in steps[40], (steps[14], steps[40])
+                assert {n for i, n in steps[16] if i == "snare"} == {1} and ("basedrum", 17) in steps[18] and ("snare", 23) in steps[20] and set(steps[44]) == {("pling", 10)}, (steps[16], steps[44])
         # cutting: a note held into a cut ends where the cut starts, one inside it is dropped with its
         # note-off, and later notes move earlier by the cut's length
         M = mido.Message

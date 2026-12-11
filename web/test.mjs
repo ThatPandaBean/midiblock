@@ -34,6 +34,8 @@ sys.path.insert(0, ${JSON.stringify(root)})
 import midi2nb as m, test_midi2nb as t
 tmp = ${JSON.stringify(tmp)}
 t.make_test_midi(os.path.join(tmp, 'song.mid'))
+t.make_test_nbs(os.path.join(tmp, 'song.nbs'))
+t.make_test_nbs(os.path.join(tmp, 'old.nbs'), 0)
 out = []
 for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop, compact, level in json.loads(sys.argv[1]):
     m.set_blocks(*blk)
@@ -116,6 +118,12 @@ cases.push(                                            // levels: fewer instrume
   ['song.mid', { ch1: 'banjo' }, -5, 32, 7, 10, 0.5, true, null, [], false, 'snake', [null, null, null], false, false, 'beginner'],   // your pick wins
   ['song.mid', {}, 0, 32, 7, 20, 0.5, FOLD, null, [], true, 'snake', [null, null, null], false, false, 'beginner'],   // detected audio
   ['hand.mid', {}, 3, 32, 7, 20, 0.5, false, null, [], false, 'snake', [null, null, null], false, false, 'intermediate'],
+  // Note Block Studio songs (.nbs)
+  ['song.nbs', {}, 0, 32, 7, 10, 0, false, null, [], false, 'snake', [null, null, null], false, false, 'advanced'],
+  ['song.nbs', {}, 0, 32, 7, 20, 0.5, true, null, [], false, 'snake', [null, null, null], false, false, 'advanced'],
+  ['song.nbs', { ch2: 'banjo', ch3: 'off' }, 2, 32, 7, 20, 0.5, true, [0.5, 3], [[1, 1.5]], false, 'snake', [null, null, null], false, false, 'beginner'],
+  ['song.nbs', {}, 0, 0, 4, 20, 0.5, true, null, [], false, 'track', [null, null, null], false, false, 'intermediate'],
+  ['old.nbs', {}, 0, 32, 7, 10, 0.5, true, null, [], false, 'snake', [null, null, null], false, false, 'advanced'],
 );
 const ref = JSON.parse(execFileSync('python', ['-c', py, JSON.stringify(cases)], { encoding: 'utf8', maxBuffer: 1 << 28 }));
 
@@ -124,7 +132,8 @@ for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, b
   let mine;
   M.setBlocks(...blk);
   try {
-    let msgs = M.parseMidi(new Uint8Array(readFileSync(join(tmp, name))));
+    const bytes = new Uint8Array(readFileSync(join(tmp, name)));
+    let msgs = name.endsWith('.nbs') ? M.parseNbs(bytes).msgs : M.parseMidi(bytes);
     if (keep || cuts.length) msgs = M.cutter(...(keep || [0, Infinity]), cuts).apply(msgs);
     const { steps, rep } = M.readNotes(msgs, rules, tr, hz, sus, swap, dd, level);
     let b;

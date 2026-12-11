@@ -111,6 +111,107 @@ def place_pitch(inst, pitch, swap=True):
     return inst, fit(inst, pitch)[0], "octave-shifted"
 
 
+# ---------- Note Block Studio songs (.nbs) -> the same messages a MIDI gives ----------
+NBS_INSTRUMENTS = ["harp", "bass", "basedrum", "snare", "hat", "guitar", "flute", "bell", "chime", "xylophone",
+                   "iron_xylophone", "cow_bell", "didgeridoo", "bit", "banjo", "pling",
+                   "trumpet", "trumpet_exposed", "trumpet_weathered", "trumpet_oxidized"]
+
+
+class NbsNote:
+    """A note-on or note-off from an .nbs song, shaped like a mido message (type, time, channel, note, velocity)
+    plus the note block instrument it was written for (inst) and, for drums, the click count (drum_note)."""
+    def __init__(self, type, time, channel, note, velocity, inst, drum_note=None):
+        self.type, self.time, self.channel, self.note, self.velocity = type, time, channel, note, velocity
+        self.inst, self.drum_note = inst, drum_note
+
+    def copy(self, **changes):
+        n = NbsNote(self.type, self.time, self.channel, self.note, self.velocity, self.inst, self.drum_note)
+        n.__dict__.update(changes)
+        return n
+
+
+def read_nbs(data):
+    """Note Block Studio song bytes (format versions 0 to 6, https://noteblock.studio/nbs) -> (messages, title).
+    Each instrument the song uses gets its own channel (a part you can change); keys keep their exact note
+    (33-57 is the note block's two octaves) and drums keep their click count. Custom sounds play as piano."""
+    pos = 0
+
+    def take(fmt):
+        nonlocal pos
+        v = struct.unpack_from("<" + fmt, data, pos)
+        pos += struct.calcsize("<" + fmt)
+        return v[0]
+
+    def text():
+        nonlocal pos
+        n = take("i")
+        pos += n
+        return data[pos - n:pos].decode("utf-8", "replace")
+
+    first = take("h")
+    version, vanilla = (take("B"), take("B")) if first == 0 else (0, 10)
+    if first == 0 and version >= 3:
+        take("h")                                                  # song length
+    layer_count = take("h")
+    title, _author, original, _description = text(), text(), text(), text()
+    tempo = take("h") / 100 or 10                                   # ticks per second
+    take("B"); take("B"); take("B")                                 # auto-save, its interval, time signature
+    for _ in range(5):
+        take("i")                                                   # minutes spent, clicks, blocks added/removed
+    text()                                                          # imported-from file name
+    if version >= 4:
+        take("B"); take("B"); take("h")                             # loop on/off, loop count, loop start
+    raw, tick = [], -1                                              # [tick, layer, instrument, key, velocity, pitch]
+    while (jump := take("h")) != 0:
+        tick += jump
+        layer = -1
+        while (ljump := take("h")) != 0:
+            layer += ljump
+            inst, key = take("B"), take("B")
+            vel, pitch = 100, 0
+            if version >= 4:
+                vel = take("B"); take("B"); pitch = take("h")       # velocity, panning, fine pitch (cents)
+            raw.append([tick, layer, inst, key, vel, pitch])
+    volume = {}
+    try:                                                            # layers (optional): their volume scales the notes
+        for layer in range(layer_count):
+            text()
+            if version >= 4:
+                take("B")
+            volume[layer] = take("B")
+            if version >= 2:
+                take("B")
+        custom_keys = [None] * take("B")                            # custom instruments (optional)
+        for i in range(len(custom_keys)):
+            text(); text(); custom_keys[i] = take("B"); take("B")
+    except struct.error:
+        custom_keys = []
+    channels, events = {}, []
+    for tick, layer, inst, key, vel, pitch in raw:
+        key += round(pitch / 100)
+        if inst < vanilla and inst < len(NBS_INSTRUMENTS):
+            name = NBS_INSTRUMENTS[inst]
+        else:                                                       # a custom sound: piano at its own key
+            ci = inst - vanilla
+            if 0 <= ci < len(custom_keys) and custom_keys[ci] is not None:
+                key += custom_keys[ci] - 45
+            name = "harp"
+        ch = channels.setdefault(name, min(len(channels), 15))
+        n = key - 33
+        velocity = max(1, min(127, round(vel * volume.get(layer, 100) / 100 * 127 / 100)))
+        if INSTR[name]["low"] is None:
+            msg = NbsNote("note_on", 0, ch, 60, velocity, name, n + 12 * ((n < 0) * -(n // 12) - (n > 24) * ((n - 13) // 12)))
+        else:
+            msg = NbsNote("note_on", 0, ch, INSTR[name]["low"] + n, velocity, name)
+        events.append((tick / tempo, msg))
+        events.append((tick / tempo, msg.copy(type="note_off", velocity=0)))
+    out, prev = [], 0.0
+    for at, msg in sorted(events, key=lambda e: e[0]):              # stable: each note-on keeps its note-off after it
+        out.append(msg.copy(time=at - prev))
+        prev = at
+    return out, (original + " - " if original else "") + title if title else None
+
+
 def cut_messages(messages, a, b, cuts):
     """Keep [a, b] seconds, remove the sections in cuts and close the gaps (same as cutter() in web/core.js).
     messages: mido messages with .time in seconds since the previous one."""
@@ -164,7 +265,10 @@ def read_notes(path, rules, transpose=0, hz=10, sustain=0.0, swap=True, keep=Non
     held = defaultdict(list)                     # (channel, pitch) -> indexes into hits, oldest first
     hits = []                                    # [start s, end s, instrument, note, velocity]
     rep = defaultdict(int)
-    messages = list(mido.MidiFile(path)) if isinstance(path, (str, Path)) else list(path)
+    if isinstance(path, (str, Path)) and str(path).lower().endswith(".nbs"):
+        messages = read_nbs(Path(path).read_bytes())[0]
+    else:
+        messages = list(mido.MidiFile(path)) if isinstance(path, (str, Path)) else list(path)
     if keep is not None or cuts:
         a, b = keep if keep is not None else (0.0, math.inf)
         messages = cut_messages(messages, a, b, cuts)
@@ -182,6 +286,8 @@ def read_notes(path, rules, transpose=0, hz=10, sustain=0.0, swap=True, keep=Non
         inst = rules.get(f"ch{ch + 1}") or rules.get(f"prog{prog[ch] + 1}")
         how = None
         auto, held_long = inst is None, False
+        if inst is None and getattr(msg, "inst", None):    # a Note Block Studio song names its instrument
+            inst = msg.inst
         if inst is None and ch == 9:
             inst, note = DATA["drum_default"]
             for lo, hi, i, n in DATA["drums"]:
@@ -195,8 +301,8 @@ def read_notes(path, rules, transpose=0, hz=10, sustain=0.0, swap=True, keep=Non
             if inst == "off":
                 rep["dropped (off)"] += 1
                 continue
-            if INSTR[inst]["low"] is None:
-                note = INSTR[inst]["note"]
+            if INSTR[inst]["low"] is None:                # (a Note Block Studio drum keeps its own click count)
+                note = INSTR[inst]["note"] if getattr(msg, "drum_note", None) is None or not auto else msg.drum_note
             else:
                 if lv and auto:                         # held notes of a part that sustains still re-strike
                     held_long = inst in DATA["sustained"]
@@ -397,6 +503,11 @@ def join_held(notes, rise):
     return out
 
 
+def melody_only(notes):
+    """Keep a note only if nothing higher is sounding when it starts: the top line (usually the singing or lead)."""
+    return [n for n in notes if not any(o[2] > n[2] and o[0] <= n[0] < o[1] for o in notes)]
+
+
 def snap_chords(notes, window):
     """Notes starting less than window seconds after a group's first note start with it, so chords
     the detector saw a few milliseconds apart play on one beat instead of as a stutter."""
@@ -410,7 +521,7 @@ def snap_chords(notes, window):
     return out
 
 
-def detect_audio(path, strictness="standard", quiet=0, max_at_once=9, chord_ms=60, join="40"):
+def detect_audio(path, strictness="standard", quiet=0, max_at_once=9, chord_ms=60, join="40", melody=False):
     """Returns (mido messages for one piano part on channel 1, notes found, notes kept)."""
     import mido
     audio = load_audio(path)
@@ -418,6 +529,8 @@ def detect_audio(path, strictness="standard", quiet=0, max_at_once=9, chord_ms=6
         sys.exit("that audio is over 10 minutes long; trim it first (detection would take very long)")
     print(f"detecting notes in {len(audio) / SR:.1f} s of audio...")
     notes = snap_chords(join_held(frames_to_notes(*run_model(audio), *STRICTNESS[strictness]), JOIN[join]), chord_ms / 1000)
+    if melody:
+        notes = melody_only(notes)
     found = len(notes)
     notes = [n for n in notes if n[3] * 127 >= quiet]
     if max_at_once < 9:                                           # keep the loudest notes starting in the same 0.05 s
@@ -1486,6 +1599,7 @@ def main(argv=None):
     p.add_argument("--join-held", choices=list(JOIN), default="40",
                    help="audio: join a held note the detector split into quick repeats, unless a piece is louder "
                         "(quieter: only if not louder; 20/40: up to that %% louder; any; off)")
+    p.add_argument("--melody", action="store_true", help="audio: keep only the top line (the singing or lead)")
     p.add_argument("--save-midi", action="store_true", help="audio: also save the detected notes as a .mid")
     p.add_argument("--keep", type=span, help="keep only this range, in seconds, e.g. 4-30")
     p.add_argument("--cut", type=span, action="append", default=[], help="remove this section, e.g. 12.5-14 (repeatable)")
@@ -1502,12 +1616,12 @@ def main(argv=None):
     if not Path(a.midi).is_file():
         sys.exit(f"file not found: {a.midi}")
     source, swap = a.midi, not a.no_swap
-    if Path(a.midi).suffix.lower() not in (".mid", ".midi"):
+    if Path(a.midi).suffix.lower() not in (".mid", ".midi", ".nbs"):
         if not 1 <= a.max_at_once <= 9 or not 0 <= a.quiet <= 127:
             sys.exit("--max-at-once must be 1 to 9 and --quiet 0 to 127")
         if not 0 <= a.chord_window <= 200:
             sys.exit("--chord-window must be 0 to 200 ms")
-        source, found, kept = detect_audio(a.midi, a.strictness, a.quiet, a.max_at_once, a.chord_window, a.join_held)
+        source, found, kept = detect_audio(a.midi, a.strictness, a.quiet, a.max_at_once, a.chord_window, a.join_held, a.melody)
         if not kept:
             sys.exit("no notes were detected" + (" after the --quiet and --max-at-once filters" if found else ""))
         print(f"detected {found} notes ({a.strictness})" + (f", {kept} kept after the filters" if kept != found else ""))

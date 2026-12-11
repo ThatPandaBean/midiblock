@@ -29,6 +29,11 @@
   #strip { top: auto; bottom: 0; height: 64px; cursor: crosshair; touch-action: none; border-top: 1px solid #333 }
   #strip:active { cursor: crosshair }
   #cuts .cut { display: flex; gap: 4px; align-items: center; font-size: 13px }
+  #q { flex: 1; min-width: 0; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 6px 8px }
+  #found { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto }
+  #found button { flex: none; text-align: left; display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px }
+  #found button span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  #found button span:last-child { color: #999; flex: none }
   #savename { flex: 1; min-width: 0; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 6px 8px }
   #cuts input, .times input { width: 64px; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 4px }
   #cuts button { padding: 2px 8px }
@@ -112,9 +117,9 @@
   <canvas id="strip" hidden aria-label="Song timeline: drag the pink handles to set what to keep, drag across it to cut a section out, click a cut to remove it"></canvas>
   <label id="drop" tabindex="0">
     <strong>Drop a MIDI file here</strong>
-    <span>or click to choose one. Audio and video files work too.</span>
+    <span>or click to choose one. Audio, video and Note Block Studio (.nbs) files work too.</span>
     <small>Your file stays on your device.</small>
-    <input id="file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
+    <input id="file" type="file" accept=".mid,.midi,.nbs,audio/midi,audio/x-midi" hidden>
   </label>
   <div id="hover"></div>
   <div id="status" role="status" aria-live="polite"></div>
@@ -127,6 +132,13 @@
   <input id="mediafile" type="file" accept="audio/*,video/*" hidden>
   <div class="row"><button id="record">Record from microphone</button><button id="saverec" hidden>Save recording</button></div>
   <small>Makes a Sponge .schem for Minecraft Java 26.3. Paste it with WorldEdit or Litematica. Detection runs on your device and works best on one instrument; songs with drums and singing come out messy. A recording becomes one instrument (piano unless you change it under Instruments); notes outside its range move by octaves.</small>
+
+  <details class="group" id="g-find"><summary>Find a song</summary><div class="body">
+    <div class="row"><input id="q" type="search" placeholder="Song or artist" aria-label="Song or artist"><button id="find">Search</button></div>
+    <div id="found"></div>
+    <button id="nbw">Search Noteblock World instead</button>
+    <small>Searches BitMidi, a free MIDI library (your search goes to bitmidi.com): mostly classics, games and older pop. Newer songs are often on Noteblock World as songs already arranged for note blocks: download the .nbs there (free account) and drop it here.</small>
+  </div></details>
 
   <details class="group" open><summary>Build</summary><div class="body">
     <label>Layout <select id="layout"><option value="track">Minecart track</option><option value="snake">Snake (button only)</option></select></label>
@@ -158,6 +170,8 @@
   </div></details>
 
   <details class="group" id="g-detect" hidden><summary>Detection</summary><div class="body">
+    <label>Melody only <input id="melody" type="checkbox"></label>
+    <small>Keeps only the top line at each moment (usually the singing or lead) and leaves out the chords and bass under it. Try it on full songs.</small>
     <label>Strictness <input id="strict" type="range" min="0" max="4" value="2"><output for="strict"></output></label>
     <small>Higher finds fewer, surer notes. Lower catches quiet notes but re-strikes held ones.</small>
     <label>Join held notes <input id="join" type="range" min="0" max="4" value="3"><output for="join"></output></label>
@@ -252,7 +266,7 @@ for (const el of [drop, $('map')]) {
 }
 drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } });
 
-const isMidi = file => /\.midi?$/i.test(file.name) || /midi|\/mid$/i.test(file.type);
+const isMidi = file => /\.(midi?|nbs)$/i.test(file.name) || /midi|\/mid$/i.test(file.type);
 $('legend').addEventListener('change', e => {
   const i = e.target.dataset.inst;
   if (!i) return;
@@ -264,6 +278,48 @@ $('legend').addEventListener('change', e => {
 const BP = 'https://cdn.jsdelivr.net/npm/@spotify/basic-pitch@1.0.1';
 let basicPitch = null, detecting = false;
 $('detect').onclick = () => $('mediafile').click();
+// ---------- find a song: BitMidi search (MIDI files load straight in), or Noteblock World in a new tab ----------
+let findPage = 0;
+async function findSongs(more = false) {
+  const q = $('q').value.trim(), box = $('found');
+  if (!q) return;
+  findPage = more ? findPage + 1 : 0;
+  if (!more) box.textContent = '';
+  box.querySelector('.more')?.remove();
+  status('Searching BitMidi...');
+  try {
+    const r = await fetch(`https://bitmidi.com/api/midi/search?q=${encodeURIComponent(q)}&page=${findPage}`);
+    if (!r.ok) throw new Error(`BitMidi answered ${r.status}`);
+    const { result } = await r.json();
+    for (const song of result.results || []) {
+      const b = document.createElement('button'), name = document.createElement('span'), plays = document.createElement('span');
+      name.textContent = song.name.replace(/\.midi?$/i, '');
+      plays.textContent = `${(song.plays || 0).toLocaleString()} plays`;
+      b.append(name, plays);
+      b.title = 'Load ' + song.name;
+      b.onclick = async () => {
+        status(`Loading ${song.name}...`);
+        try {
+          const f = await fetch('https://bitmidi.com' + song.downloadUrl);
+          if (!f.ok) throw new Error(`BitMidi answered ${f.status}`);
+          await loadFile(new File([await f.arrayBuffer()], song.name, { type: 'audio/midi' }));
+        } catch (e) { status('Could not load that song: ' + e.message, true); }
+      };
+      box.append(b);
+    }
+    if (!box.children.length) box.innerHTML = '<small>Nothing found on BitMidi. Try Noteblock World below, or fewer words.</small>';
+    else if (findPage + 1 < (result.pageTotal || 0)) {
+      const m = document.createElement('button');
+      m.className = 'more'; m.textContent = 'More results'; m.onclick = () => findSongs(true);
+      box.append(m);
+    }
+    status(`${result.total || 0} songs on BitMidi.`);
+  } catch (e) { status('Could not search BitMidi: ' + e.message, true); }
+}
+$('find').onclick = () => findSongs();
+$('q').onkeydown = e => { if (e.key === 'Enter') findSongs(); };
+$('nbw').onclick = () => window.open('https://noteblock.world/search?q=' + encodeURIComponent($('q').value.trim()), '_blank', 'noopener');
+
 // ---------- microphone ----------
 let recorder = null, recording = null;                // recording: the last one, to save
 $('record').onclick = async () => {
@@ -301,6 +357,10 @@ const STRICT_NAMES = ['loose', 'medium-loose', 'standard', 'medium-strict', 'str
 const DETECT_SWAP = { ...M.DATA.swap, harp: ['bell'] };
 // join held notes (same as ../midi2nb.py join_held): how much louder a piece may be and still join the note before it
 const JOIN = [null, 1, 1.2, 1.4, Infinity], JOIN_NAMES = ['off', 'only if quieter', 'up to 20% louder', 'up to 40% louder', 'always'];
+// melody only (same as ../midi2nb.py melody_only): a note stays only if nothing higher is sounding when it starts
+function melodyOnly(notes) {
+  return notes.filter(n => !notes.some(o => o.pitchMidi > n.pitchMidi && o.startTimeSeconds <= n.startTimeSeconds && n.startTimeSeconds < o.startTimeSeconds + o.durationSeconds));
+}
 function joinHeld(notes, rise) {
   if (rise === null) return notes;
   const out = [], last = new Map();
@@ -325,6 +385,7 @@ function applyDetection(first = false) {
     if (groupStart !== null && n.startTimeSeconds - groupStart < win) return { ...n, durationSeconds: n.durationSeconds + n.startTimeSeconds - groupStart, startTimeSeconds: groupStart };
     groupStart = n.startTimeSeconds; return n;
   });
+  if ($('melody').checked) notes = melodyOnly(notes);
   const found = notes.length, quiet = +$('quiet').value, maxAt = +$('maxat').value;
   notes = notes.filter(n => n.amplitude * 127 >= quiet);
   if (maxAt < 9) {                                     // keep the loudest maxAt notes that start in the same 0.05 s
@@ -401,8 +462,15 @@ async function loadFile(file) {
   detected = null; $('g-detect').hidden = true;
   try {
     if (file.size > 20e6) throw new Error('that file is over 20 MB, which is too big for a MIDI file.');
-    msgs = M.parseMidi(new Uint8Array(await file.arrayBuffer()));
-    fileName = file.name.replace(/\.(mid|midi)$/i, '') || 'song';
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (/\.nbs$/i.test(file.name)) {                    // a Note Block Studio song
+      const song = M.parseNbs(bytes);
+      msgs = song.msgs;
+      fileName = file.name.replace(/\.nbs$/i, '') || song.title || 'song';
+    } else {
+      msgs = M.parseMidi(bytes);
+      fileName = file.name.replace(/\.(mid|midi)$/i, '') || 'song';
+    }
     newSong();
   } catch (e) { status('Could not read the file: ' + e.message, true); }
   $('file').value = '';
@@ -436,6 +504,7 @@ $('example').onclick = () => {
 
 // ---------- settings ----------
 for (const id of ['hz', 'swap', 'loop', 'compact']) $(id).onchange = () => rebuild();
+$('melody').onchange = () => detected && applyDetection();
 // building block pickers: same lists as the Python version (nbdata.json)
 // average colors of each block's top texture in Minecraft 26.3 (measured from the game's own textures)
 const BLOCK_COLORS = {
@@ -694,18 +763,18 @@ function newSong() {
   box.textContent = '';
   const chanList = [...M.readNotes(msgs).channels].sort((a, b) => a[0] - b[0]);
   for (const [ch, prog] of chanList) {
-    const auto = M.autoInstrument(ch, prog);
+    const auto = msgs.nbs ? msgs.nbs.get(ch) : M.autoInstrument(ch, prog);
     const sel = document.createElement('select');
-    sel.add(new Option(ch === 9 ? 'Auto (drum kit)' : `Auto (${instLabel(auto)})`, ''));
+    sel.add(new Option(ch === 9 && !msgs.nbs ? 'Auto (drum kit)' : `Auto (${instLabel(auto)})`, ''));
     for (const name of M.INSTR_ORDER) sel.add(new Option(instLabel(name), name));
     sel.onchange = () => { if (sel.value) rules['ch' + (ch + 1)] = sel.value; else delete rules['ch' + (ch + 1)]; rebuild(); };
     const box1 = document.createElement('input');
     box1.type = 'checkbox'; box1.checked = true; box1.setAttribute('aria-label', `Include channel ${ch + 1}`);
     box1.onchange = () => { if (box1.checked) muted.delete(ch); else muted.add(ch); sel.disabled = !box1.checked; rebuild(); };
     const label = document.createElement('label'), name = document.createElement('span');
-    name.textContent = msgs.detected ? 'Detected' : `Ch ${ch + 1}`;
+    name.textContent = msgs.detected ? 'Detected' : msgs.nbs ? instLabel(auto) : `Ch ${ch + 1}`;
     label.append(box1, name, sel);
-    label.title = ch === 9 ? 'Channel 10: drums' : `Channel ${ch + 1}: General MIDI program ${prog + 1}`;
+    label.title = msgs.nbs ? `Note Block Studio ${instLabel(auto)} part` : ch === 9 ? 'Channel 10: drums' : `Channel ${ch + 1}: General MIDI program ${prog + 1}`;
     box.append(label);
   }
   if (!chanList.length) box.innerHTML = '<small>No channels with notes.</small>';

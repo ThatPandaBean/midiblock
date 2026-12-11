@@ -128,6 +128,72 @@ function pyRound(x) {
 
 // ---------- MIDI file -> messages with times in seconds (same order and float math as mido) ----------
 
+// ---------- Note Block Studio songs (.nbs), same as ../midi2nb.py read_nbs ----------
+const NBS_INSTRUMENTS = ['harp', 'bass', 'basedrum', 'snare', 'hat', 'guitar', 'flute', 'bell', 'chime', 'xylophone',
+  'iron_xylophone', 'cow_bell', 'didgeridoo', 'bit', 'banjo', 'pling', 'trumpet', 'trumpet_exposed', 'trumpet_weathered', 'trumpet_oxidized'];
+
+// .nbs bytes (format versions 0 to 6, https://noteblock.studio/nbs) -> { msgs, title }. Each instrument the song uses
+// gets its own channel (msgs.nbs: channel -> instrument); keys keep their exact note, drums their click count.
+function parseNbs(buf) {
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let pos = 0;
+  const i8 = () => v.getUint8(pos++), i16 = () => { const r = v.getInt16(pos, true); pos += 2; return r; };
+  const i32 = () => { const r = v.getInt32(pos, true); pos += 4; return r; };
+  const text = () => { const n = i32(); const r = new TextDecoder().decode(buf.subarray(pos, pos + n)); pos += n; return r; };
+  const first = i16();
+  let version = 0, vanilla = 10;
+  if (first === 0) { version = i8(); vanilla = i8(); if (version >= 3) i16(); }
+  const layerCount = i16();
+  const title = text(); text(); const original = text(); text();
+  const tempo = i16() / 100 || 10;
+  i8(); i8(); i8();
+  for (let k = 0; k < 5; k++) i32();
+  text();
+  if (version >= 4) { i8(); i8(); i16(); }
+  const raw = [];
+  let tick = -1, jump;
+  while ((jump = i16()) !== 0) {
+    tick += jump;
+    let layer = -1, lj;
+    while ((lj = i16()) !== 0) {
+      layer += lj;
+      const inst = i8(), key = i8();
+      let vel = 100, pitch = 0;
+      if (version >= 4) { vel = i8(); i8(); pitch = i16(); }
+      raw.push([tick, layer, inst, key, vel, pitch]);
+    }
+  }
+  const volume = new Map();
+  let customKeys = [];
+  try {
+    for (let l = 0; l < layerCount; l++) { text(); if (version >= 4) i8(); volume.set(l, i8()); if (version >= 2) i8(); }
+    customKeys = new Array(i8()).fill(null);
+    for (let c = 0; c < customKeys.length; c++) { text(); text(); customKeys[c] = i8(); i8(); }
+  } catch { customKeys = []; }                          // layers and custom instruments are optional
+  const channels = new Map(), events = [];
+  for (const [tk, layer, inst, key0, vel, pitch] of raw) {
+    let key = key0 + pyRound(pitch / 100), name;
+    if (inst < vanilla && inst < NBS_INSTRUMENTS.length) name = NBS_INSTRUMENTS[inst];
+    else {                                              // a custom sound: piano at its own key
+      const ci = inst - vanilla;
+      if (ci >= 0 && ci < customKeys.length && customKeys[ci] !== null) key += customKeys[ci] - 45;
+      name = 'harp';
+    }
+    if (!channels.has(name)) channels.set(name, Math.min(channels.size, 15));
+    const ch = channels.get(name), n = key - 33;
+    const velocity = Math.max(1, Math.min(127, pyRound(vel * (volume.has(layer) ? volume.get(layer) : 100) / 100 * 127 / 100)));
+    const msg = INSTR[name].low === null
+      ? { type: 'note_on', time: 0, channel: ch, note: 60, velocity, inst: name, drumNote: n + 12 * ((n < 0) * -Math.floor(n / 12) - (n > 24) * Math.floor((n - 13) / 12)) }
+      : { type: 'note_on', time: 0, channel: ch, note: INSTR[name].low + n, velocity, inst: name, drumNote: null };
+    events.push([tk / tempo, msg], [tk / tempo, { ...msg, type: 'note_off', velocity: 0 }]);
+  }
+  events.sort((a, b) => a[0] - b[0]);                  // stable: each note-on keeps its note-off after it
+  let prev = 0;
+  const msgs = events.map(([at, m]) => { const r = { ...m, time: at - prev }; prev = at; return r; });
+  msgs.nbs = new Map([...channels].map(([name, ch]) => [ch, name]));
+  return { msgs, title: title ? (original ? original + ' - ' : '') + title : null };
+}
+
 function parseMidi(buf) {
   const bad = () => { throw new Error('this is not a MIDI file, or it is damaged.'); };
   if (buf.length < 14 || String.fromCharCode(...buf.subarray(0, 4)) !== 'MThd') bad();
@@ -257,6 +323,7 @@ function readNotes(msgs, rules = {}, transpose = 0, hz = 10, sustain = 0, swap =
     let inst = rules['ch' + (ch + 1)] || rules['prog' + (prog[ch] + 1)] || null, note, how = null;
     const auto = inst === null;
     let heldLong = false;
+    if (inst === null && msg.inst) inst = msg.inst;     // a Note Block Studio song names its instrument
     if (inst === null && ch === 9) {
       [inst, note] = DATA.drum_default;
       for (const [lo, hi, i, n] of DATA.drums) if (lo <= msg.note && msg.note <= hi) { inst = i; note = n; }
@@ -264,7 +331,7 @@ function readNotes(msgs, rules = {}, transpose = 0, hz = 10, sustain = 0, swap =
     } else {
       if (inst === null) inst = DATA.programs.find(([lo, hi]) => lo <= prog[ch] && prog[ch] <= hi)[2];
       if (inst === 'off') { add1('dropped (off)'); continue; }
-      if (INSTR[inst].low === null) note = INSTR[inst].note;
+      if (INSTR[inst].low === null) note = msg.drumNote == null || !auto ? INSTR[inst].note : msg.drumNote;   // (an .nbs drum keeps its clicks)
       else {
         if (lv && auto) { heldLong = DATA.sustained.includes(inst); inst = lv.family[inst] || lv.base; }   // held notes still re-strike
         [inst, note, how] = placePitch(inst, msg.note + transpose, auto ? swap : ownSwap);
@@ -1138,5 +1205,5 @@ async function gzip(bytes) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-g.MidiBlock = { setBlocks, blocks, buildTrack, cartPos, TRACK_OFFSET, cutter, DATA, INSTR, INSTR_ORDER, parseMidi, readNotes, budget, layout, buildSong, nbt, gzip, mcfunction, materials, fit, placePitch, autoInstrument, pyRound };
+g.MidiBlock = { setBlocks, blocks, buildTrack, cartPos, TRACK_OFFSET, cutter, DATA, INSTR, INSTR_ORDER, parseMidi, parseNbs, readNotes, budget, layout, buildSong, nbt, gzip, mcfunction, materials, fit, placePitch, autoInstrument, pyRound };
 })(globalThis);
