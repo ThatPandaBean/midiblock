@@ -399,12 +399,16 @@ def read_musicxml(data):
                 raise ValueError("that score has more than 15 parts")
             programs[ch] = prog
         names.setdefault(ch, name or f"Part {len(names) + 1}")
-        div, pos, trans, last_start, ties = 1.0, 0.0, 0, 0.0, {}
+        div, pos, trans, last_start, ties, bar, start_of_bar = 1.0, 0.0, 0, 0.0, {}, None, 0.0
         for measure in part.findall("measure"):
+            pos = top = start_of_bar                                  # top: the furthest any voice got in this bar
             for el in measure:
+                top = max(top, pos)
                 if el.tag == "attributes":
                     if el.findtext("divisions"):
                         div = float(el.findtext("divisions"))
+                    if el.findtext("time/beats") and el.findtext("time/beat-type"):   # 4/4, or 3+2/8
+                        bar = sum(int(b) for b in el.findtext("time/beats").split("+")) * 4 / int(el.findtext("time/beat-type"))
                     tr = el.find("transpose")
                     if tr is not None:                                # a transposing instrument: written -> sounding
                         trans = int(tr.findtext("chromatic") or 0) + 12 * int(tr.findtext("octave-change") or 0)
@@ -445,6 +449,10 @@ def read_musicxml(data):
                         ties[key] = n
                     else:
                         ties.pop(key, None)
+            # the next bar starts one time signature later, so a bar a sheet reader got wrong doesn't shift the rest
+            # (a pickup bar, marked implicit, and a score with no time signature use how far the voices got)
+            top = max(top, pos)
+            start_of_bar += bar if bar and measure.get("implicit") != "yes" else top - start_of_bar
     return notes_to_messages(notes, tempos, programs), names
 
 

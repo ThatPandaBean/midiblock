@@ -388,11 +388,18 @@ async function parseMusicXml(buf) {
       programs.set(ch, prog);
     }
     if (!names.has(ch)) names.set(ch, name || `Part ${names.size + 1}`);
-    let div = 1, pos = 0, trans = 0, lastStart = 0;
+    let div = 1, pos = 0, trans = 0, lastStart = 0, bar = null, startOfBar = 0;
     const ties = new Map();
-    for (const measure of part.children.filter(c => c.tag === 'measure')) for (const el of measure.children) {
+    for (const measure of part.children.filter(c => c.tag === 'measure')) {
+     pos = startOfBar;
+     let top = startOfBar;                                // the furthest any voice got in this bar
+     for (const el of measure.children) {
+      top = Math.max(top, pos);
       if (el.tag === 'attributes') {
         if (xText(el, 'divisions')) div = parseFloat(xText(el, 'divisions'));
+        const time = xChild(el, 'time');
+        if (time && xText(time, 'beats') && xText(time, 'beat-type'))   // 4/4, or 3+2/8
+          bar = xText(time, 'beats').split('+').reduce((a, b) => a + parseInt(b), 0) * 4 / parseInt(xText(time, 'beat-type'));
         const tr = xChild(el, 'transpose');
         if (tr) trans = parseInt(xText(tr, 'chromatic') || 0) + 12 * parseInt(xText(tr, 'octave-change') || 0);
       } else if (el.tag === 'backup') pos -= parseFloat(xText(el, 'duration')) / div;
@@ -417,6 +424,10 @@ async function parseMusicXml(buf) {
         else { n = [nch, start, dur, note, 100, null]; notes.push(n); }
         if (kinds.includes('start')) ties.set(key, n); else ties.delete(key);
       }
+     }
+     // the next bar starts one time signature later (see read_musicxml)
+     top = Math.max(top, pos);
+     startOfBar += bar && measure.attrs.implicit !== 'yes' ? bar : top - startOfBar;
     }
   }
   return { msgs: notesToMessages(notes, tempos, programs), names };
