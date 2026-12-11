@@ -131,8 +131,7 @@ def run_checks(b, steps):
         side = [bl.get((x + dx, y, z + dz)) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
         assert side.count(m.ARM) == 1, (x, y, z, side)
         assert all(n in (None, m.ARM) or n.startswith("note_block") for n in side), (x, y, z, side)
-    plays = notes + sum(k - 1 for _, k in getattr(b, "repeat", {}).values())   # a ring's note blocks play k times
-    assert plays == sum(len(v) for v in steps.values()), (plays, sum(len(v) for v in steps.values()))
+    assert notes == sum(len(v) for v in steps.values()), (notes, sum(len(v) for v in steps.values()))
     # 3. no two dust pieces touch unless they are meant to connect (dust always joins neighbours)
     for (x, y, z), s in bl.items():
         if s.startswith("redstone_wire"):
@@ -185,20 +184,6 @@ def make_test_nbs(path, version=5):
         body += text("") + (b"\0" if version >= 4 else b"") + bytes([vol]) + (b"\x64" if version >= 2 else b"")
     body += bytes([1]) + text("Custom") + text("x.ogg") + bytes([57, 0])   # one custom sound, an octave up
     Path(path).write_bytes(head + body)
-
-
-JIANPU = """title=Test % a comment
-1=Bb 4/4 4=95
-3 2 | 1 7, 1 5, 5,. 2 | KeepLength q2 3 4 2 c3 - 3 2 |
-#4 b7 1' ,135' 1b3 ~ 1b3 q0 s5 s5\\ x x 8 9 |
-L:
-some words here
-
-8=180 6 - - - | 1 ~ 1 |
-NextPart
-instrument=Bass
-6=G 1, - 5,, - | 135 - - - |
-"""
 
 
 def make_test_musicxml(path, compressed=False):
@@ -283,25 +268,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         mid = Path(tmp, "t.mid")
         make_test_midi(mid)
-        # numbered notation: keys, octaves, lengths, chords, ties, rests, drums, tempo changes, parts
-        msgs, names = m.read_jianpu(JIANPU)
-        ons, at = [], 0.0
-        for x in msgs:
-            at += x.time
-            if x.type == "note_on":
-                ons.append((round(at, 6), x.channel, x.note, x.inst))
-        assert names == {0: "Part 1", 9: "Beats", 1: "Part 2"}, names
-        assert ons[:6] == [(0.0, 0, 62, None), (0.0, 1, 46, "bass"), (0.631579, 0, 60, None), (1.263158, 0, 58, None),
-                           (1.263158, 1, 41, "bass"), (1.894737, 0, 57, None)], ons[:6]          # 6=G: 1 is B flat too
-        assert [o for o in ons if o[0] == 11.052632] == [(11.052632, 0, 46, None), (11.052632, 0, 62, None), (11.052632, 0, 77, None)]
-        assert (13.5, 9, 38, None) in ons and (13.578947, 9, 38, None) in ons              # x: drum beats, KeepLength 1/8
-        assert ons[-1] == (15.899123, 0, 58, None) and abs(sum(x.time for x in msgs) - 16.065789) < 1e-5   # 8=180: 90 a minute
-        for bad in ("1 y", "0'", "13x", "1=H", "1" + "'" * 8):
-            try:
-                m.read_jianpu(bad)
-                raise AssertionError(bad)
-            except ValueError:
-                pass
         # MusicXML: plain and compressed give the same notes
         make_test_musicxml(Path(tmp, "t.musicxml"))
         make_test_musicxml(Path(tmp, "t.mxl"), True)
@@ -394,14 +360,6 @@ if __name__ == "__main__":
             pitched = {i for v in st.values() for i, n in v if m.INSTR[i]["low"] is not None}
             assert pitched <= allowed and sounds(st) == sounds(ref), (level, pitched - allowed)
         print("ok levels: beginner and intermediate play every pitch of advanced at the same moments")
-        # reuse repeats: a section played 3 times in a row becomes one ring whose note blocks play 3 times
-        steps, rep = m.read_notes(mid, {}, hz=10)
-        m.budget(steps, 14)
-        b = m.build_song(steps, 10, row=32, max_arm=7, compact=True)
-        run_checks(b, steps)
-        plain = m.build_song(steps, 10, row=32, max_arm=7)
-        assert b.rings and all(k >= 2 for k, _ in b.rings) and len(b.fire) < len(plain.fire), (b.rings, len(b.fire))
-        print(f"ok reuse repeats: {len(b.rings)} ring(s), {len(plain.fire)} -> {len(b.fire)} note blocks")
         # track layout: exact timing, and every note sits next to where the cart is when it plays
         for hz in (10, 20):
             steps, rep = m.read_notes(mid, {}, hz=hz, sustain=0.5)

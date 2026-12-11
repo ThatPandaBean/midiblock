@@ -29,18 +29,6 @@
   #strip { top: auto; bottom: 0; height: 64px; cursor: crosshair; touch-action: none; border-top: 1px solid #333 }
   #strip:active { cursor: crosshair }
   #cuts .cut { display: flex; gap: 4px; align-items: center; font-size: 13px }
-  #q { flex: 1; min-width: 0; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 6px 8px }
-  #found { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto }
-  #found button { flex: none; text-align: left; display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px }
-  #found button span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  #found button span:last-child { color: #999; flex: none }
-  #typebox { width: min(720px, 92vw); background: #1b1b20; color: #ddd; border: 1px solid #444; border-radius: 10px; padding: 14px }
-  #typebox::backdrop { background: #000a }
-  #typebox textarea { width: 100%; height: 42vh; box-sizing: border-box; font: 14px/1.5 ui-monospace, Consolas, monospace; color: inherit; background: #111114; border: 1px solid #444; border-radius: 6px; padding: 8px; resize: vertical }
-  #typebox h2 { margin: 0 0 6px; font-size: 16px }
-  #typebox small { display: block; color: #aaa; margin: 6px 0; line-height: 1.5 }
-  #typebox code { color: #e6739f }
-  #typeerr { color: #ff8a8a; min-height: 1.2em; margin: 4px 0 }
   #savename { flex: 1; min-width: 0; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 6px 8px }
   #cuts input, .times input { width: 64px; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 4px }
   #cuts button { padding: 2px 8px }
@@ -124,50 +112,25 @@
   <canvas id="strip" hidden aria-label="Song timeline: drag the pink handles to set what to keep, drag across it to cut a section out, click a cut to remove it"></canvas>
   <label id="drop" tabindex="0">
     <strong>Drop a MIDI file here</strong>
-    <span>or click to choose one. Audio, video, Note Block Studio (.nbs), sheet music (MusicXML: .musicxml, .mxl) and numbered notation (.txt) work too.</span>
+    <span>or click to choose one. Audio, video, Note Block Studio (.nbs), and sheet music (MusicXML: .musicxml, .mxl) work too.</span>
     <small>Your file stays on your device.</small>
-    <input id="file" type="file" accept=".mid,.midi,.nbs,.musicxml,.xml,.mxl,.txt,.jianpu,audio/midi,audio/x-midi" hidden>
+    <input id="file" type="file" accept=".mid,.midi,.nbs,.musicxml,.xml,.mxl,audio/midi,audio/x-midi" hidden>
   </label>
   <div id="hover"></div>
   <div id="status" role="status" aria-live="polite"></div>
 </main>
-<dialog id="typebox" aria-labelledby="typetitle">
-  <h2 id="typetitle">Type numbered notation (简谱)</h2>
-  <textarea id="typetext" spellcheck="false" aria-label="Numbered notation"></textarea>
-  <small>Written like <a href="https://ssb22.user.srcf.net/mwrhome/jianpu-ly.html" target="_blank" rel="noopener">jianpu-ly</a>:
-    <code>1=C</code> key (or <code>6=A</code> for a minor key), <code>4=95</code> tempo, <code>4/4</code> and <code>|</code> are skipped.
-    Notes <code>1</code> to <code>7</code>, <code>0</code> a rest, <code>x</code> a drum beat. <code>1'</code> and <code>1,</code> an octave up or down, <code>#4</code> <code>b7</code> sharp and flat.
-    <code>q1</code> eighth, <code>s1</code> sixteenth, <code>1.</code> dotted, <code>1 -</code> held a beat longer, <code>1 ~ 1</code> tied.
-    Digits together are a chord: <code>135</code>. <code>NextPart</code> starts another part (like the left hand); <code>instrument=flute</code> names its note block instrument.
-    Lyrics lines (<code>L:</code>, <code>H:</code>) and <code>title=</code> are fine to leave in. Your text is kept in this browser.</small>
-  <small>Have the sheet as a picture or PDF? <b>Read numbered notation sheet</b> (in the sidebar) fills this box with a draft from printed numbered notation, read on your device. Clean, computer-made sheets read best; dense, small or watermarked scans need a lot of fixing, so check every bar before you build. For staff notation (five lines), use a free app such as <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a> or <a href="https://musescore.org" target="_blank" rel="noopener">MuseScore</a> to make a MusicXML file and drop that into MidiBlock instead.</small>
-  <div id="typeerr" role="alert"></div>
-  <div class="row"><button id="typeexample">Example</button><button id="typeclose">Close</button><button id="typebuild">Build</button></div>
-</dialog>
 <aside>
   <div id="side">
   <h1><svg viewBox='0 0 16 16' width='34' height='34' shape-rendering='crispEdges' aria-hidden='true'><rect width='16' height='16' fill='#3d2218'/><rect x='1' y='1' width='14' height='14' fill='#7a4a33'/><rect x='1' y='4' width='14' height='1' fill='#6a3f2c'/><rect x='1' y='11' width='14' height='1' fill='#6a3f2c'/><rect x='3' y='3' width='10' height='10' fill='#24150f'/><rect x='9' y='4' width='1' height='6' fill='#e6739f'/><rect x='10' y='4' width='1' height='1' fill='#e6739f'/><rect x='10' y='5' width='2' height='1' fill='#e6739f'/><rect x='11' y='6' width='1' height='2' fill='#e6739f'/><rect x='6' y='9' width='3' height='1' fill='#e6739f'/><rect x='5' y='10' width='4' height='1' fill='#e6739f'/><rect x='5' y='11' width='3' height='1' fill='#e6739f'/></svg>MidiBlock</h1>
   <div class="row"><button id="choose">Choose MIDI</button><button id="example">Example song</button></div>
   <button id="detect">Detect from audio or video</button>
-  <button id="type">Type numbered notation</button>
-  <button id="typeread" title="Reads a picture or PDF of printed numbered notation (简谱) into a draft you check in the typing box">Read numbered notation sheet</button>
-  <input id="typepic" type="file" accept="image/*,.pdf,application/pdf" hidden>
   <input id="mediafile" type="file" accept="audio/*,video/*" hidden>
   <small>Makes a Sponge .schem for Minecraft Java 26.3. Paste it with WorldEdit or Litematica. Detection runs on your device and works best on one instrument; songs with drums and singing come out messy.</small>
-
-  <details class="group" id="g-find"><summary>Find a song</summary><div class="body">
-    <div class="row"><input id="q" type="search" placeholder="Song or artist" aria-label="Song or artist"><button id="find">Search</button></div>
-    <div id="found"></div>
-    <button id="nbw">Search Noteblock World instead</button>
-    <small>Searches BitMidi, a free MIDI library (your search goes to bitmidi.com): mostly classics, games and older pop. Newer songs are often on Noteblock World as songs already arranged for note blocks: download the .nbs there (free account) and drop it here.</small>
-  </div></details>
 
   <details class="group" open><summary>Build</summary><div class="body">
     <label>Layout <select id="layout"><option value="track">Minecart track</option><option value="snake">Snake (button only)</option></select></label>
     <small id="layouthelp"></small>
     <label id="looplabel" hidden>Loop lever <input id="loop" type="checkbox"></label>
-    <label id="compactlabel" hidden>Reuse repeats <input id="compact" type="checkbox"></label>
-    <small id="compacthelp" hidden>A section played two or more times in a row is built once, as a ring that plays it again. Needs one snake: 10 Hz, or a song with no notes on odd game ticks.</small>
     <small id="loophelp" hidden>Adds a lever beside the button. Turn it on and the song starts again after it ends; off, it plays once.</small>
     <label id="rowlabel" hidden>Row length <input id="row" type="range" min="16" max="96" step="4" value="32"><output for="row"></output></label>
     <label>Arm length <input id="arm" type="range" min="1" max="13" value="4"><output for="arm"></output></label>
@@ -243,7 +206,7 @@
     <details><summary>Why does part of it stall or fall behind?</summary>
       <p>Minecraft only runs redstone within the server's simulation distance of a player (often 6 to 10 chunks, about 100 to 160 blocks). If you walk away from a part that is still playing, or a big snake reaches beyond that distance, that part pauses and everything after it comes in late. Stay near the middle of the build, or keep it all loaded with <code>/forceload add x1 z1 x2 z2</code> using two opposite corners of the build (up to 256 chunks, about 256 by 256 blocks, per command; needs operator rights; <code>/forceload remove all</code> undoes it). The .mcfunction file has the command ready at the top.</p></details>
     <details><summary>Can it read sheet music?</summary>
-      <p>Numbered notation (简谱): <b>Read numbered notation sheet</b> turns a picture or PDF of a printed sheet into a draft you check and fix, all on your device. Clean, computer-made sheets read almost perfectly; small, dense or watermarked scans come out rough. Staff notation (five lines): MidiBlock can't read pictures of it. Turn the sheet into a MusicXML file with a free app such as <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a> (reads printed sheets and PDFs on your computer), or download the song as MusicXML from <a href="https://musescore.com" target="_blank" rel="noopener">MuseScore</a>, then drop the .musicxml or .mxl file here.</p></details>
+      <p>Not from a picture: MidiBlock reads sheet music as MusicXML. Turn the sheet into a MusicXML file with a free app such as <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a> (reads printed sheets and PDFs on your computer), or download the song as MusicXML from <a href="https://musescore.com" target="_blank" rel="noopener">MuseScore</a>, then drop the .musicxml or .mxl file here.</p></details>
     <details><summary>Where does the .mcfunction go?</summary>
       <p>Put it in a datapack (<code>data/&lt;name&gt;/function/</code>), run <code>/reload</code>, stand where the build's lowest corner should go, and run <code>/function &lt;name&gt;:&lt;file&gt;</code>. It needs no mods.</p></details>
     <details><summary>Why do fast notes merge?</summary>
@@ -265,7 +228,6 @@
   </div>
 </aside>
 <script src="core.js"></script>
-<script src="sheetread.js"></script>
 <script>
 'use strict';
 const M = MidiBlock, $ = id => document.getElementById(id);
@@ -294,7 +256,7 @@ for (const el of [drop, $('map')]) {
 }
 drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } });
 
-const isMidi = file => /\.(midi?|nbs|musicxml|xml|mxl|txt|jianpu|jly)$/i.test(file.name) || /midi|\/mid$/i.test(file.type);
+const isMidi = file => /\.(midi?|nbs|musicxml|xml|mxl)$/i.test(file.name) || /midi|\/mid$/i.test(file.type);
 $('legend').addEventListener('change', e => {
   const i = e.target.dataset.inst;
   if (!i) return;
@@ -306,48 +268,6 @@ $('legend').addEventListener('change', e => {
 const BP = 'https://cdn.jsdelivr.net/npm/@spotify/basic-pitch@1.0.1';
 let basicPitch = null, detecting = false;
 $('detect').onclick = () => $('mediafile').click();
-// ---------- find a song: BitMidi search (MIDI files load straight in), or Noteblock World in a new tab ----------
-let findPage = 0;
-async function findSongs(more = false) {
-  const q = $('q').value.trim(), box = $('found');
-  if (!q) return;
-  findPage = more ? findPage + 1 : 0;
-  if (!more) box.textContent = '';
-  box.querySelector('.more')?.remove();
-  status('Searching BitMidi...');
-  try {
-    const r = await fetch(`https://bitmidi.com/api/midi/search?q=${encodeURIComponent(q)}&page=${findPage}`);
-    if (!r.ok) throw new Error(`BitMidi answered ${r.status}`);
-    const { result } = await r.json();
-    for (const song of result.results || []) {
-      const b = document.createElement('button'), name = document.createElement('span'), plays = document.createElement('span');
-      name.textContent = song.name.replace(/\.midi?$/i, '');
-      plays.textContent = `${(song.plays || 0).toLocaleString()} plays`;
-      b.append(name, plays);
-      b.title = 'Load ' + song.name;
-      b.onclick = async () => {
-        status(`Loading ${song.name}...`);
-        try {
-          const f = await fetch('https://bitmidi.com' + song.downloadUrl);
-          if (!f.ok) throw new Error(`BitMidi answered ${f.status}`);
-          await loadFile(new File([await f.arrayBuffer()], song.name, { type: 'audio/midi' }));
-        } catch (e) { status('Could not load that song: ' + e.message, true); }
-      };
-      box.append(b);
-    }
-    if (!box.children.length) box.innerHTML = '<small>Nothing found on BitMidi. Try Noteblock World below, or fewer words.</small>';
-    else if (findPage + 1 < (result.pageTotal || 0)) {
-      const m = document.createElement('button');
-      m.className = 'more'; m.textContent = 'More results'; m.onclick = () => findSongs(true);
-      box.append(m);
-    }
-    status(`${result.total || 0} songs on BitMidi.`);
-  } catch (e) { status('Could not search BitMidi: ' + e.message, true); }
-}
-$('find').onclick = () => findSongs();
-$('q').onkeydown = e => { if (e.key === 'Enter') findSongs(); };
-$('nbw').onclick = () => window.open('https://noteblock.world/search?q=' + encodeURIComponent($('q').value.trim()), '_blank', 'noopener');
-
 $('mediafile').onchange = e => { e.target.files[0] && detectFile(e.target.files[0]); e.target.value = ''; };
 
 let detected = null;
@@ -507,10 +427,6 @@ async function loadFile(file) {
       const song = await M.parseMusicXml(bytes);
       msgs = song.msgs; msgs.names = song.names;
       fileName = file.name.replace(/\.(musicxml|xml|mxl)$/i, '') || 'song';
-    } else if (/\.(txt|jianpu|jly)$/i.test(file.name)) {      // numbered notation as text
-      const song = M.parseJianpu(new TextDecoder().decode(bytes));
-      msgs = song.msgs; msgs.names = song.names;
-      fileName = file.name.replace(/\.(txt|jianpu|jly)$/i, '') || 'song';
     } else {
       msgs = M.parseMidi(bytes);
       fileName = file.name.replace(/\.(mid|midi)$/i, '') || 'song';
@@ -519,78 +435,6 @@ async function loadFile(file) {
   } catch (e) { status('Could not read the file: ' + e.message, true); }
   $('file').value = '';
 }
-
-// ---------- type numbered notation ----------
-const TYPE_EXAMPLE = `title=Ode to Joy
-% Beethoven, public domain. Melody, then a bass part.
-1=C 4/4 4=110
-3 3 4 5 | 5 4 3 2 | 1 1 2 3 | 3. q2 2 - |
-3 3 4 5 | 5 4 3 2 | 1 1 2 3 | 2. q1 1 - |
-NextPart
-instrument=bass
-1, - 5,, - | 1, - 5,, - | 1, - 4,, - | 5,, - 5,, - |
-1, - 5,, - | 1, - 5,, - | 1, - 5,, - | 1, - - - |`;
-$('typetext').value = localStorage.getItem('midiblock-typed') ?? TYPE_EXAMPLE;
-$('typetext').oninput = () => localStorage.setItem('midiblock-typed', $('typetext').value);
-$('type').onclick = () => { $('typeerr').textContent = ''; $('typebox').showModal(); };
-$('typeclose').onclick = () => $('typebox').close();
-$('typeexample').onclick = () => { $('typetext').value = TYPE_EXAMPLE; $('typetext').oninput(); };
-// read a picture or PDF of printed numbered notation into a draft (sheetread.js); PDFs are drawn with PDF.js
-const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/';
-$('typeread').onclick = () => $('typepic').click();
-$('typepic').onchange = async () => {
-  const file = $('typepic').files[0];
-  $('typepic').value = '';
-  if (!file) return;
-  const err = $('typeerr');
-  if (!$('typebox').open) $('typebox').showModal();    // the draft opens in the typing box to check
-  err.style.color = '#aaa';                            // progress and the result: grey; errors: red
-  try {
-    const pages = [];
-    if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
-      err.textContent = 'Loading the PDF reader (first time only)...';
-      const pdfjs = await import(PDFJS + 'pdf.min.mjs');
-      pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
-      const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-      for (let n = 1; n <= Math.min(pdf.numPages, 20); n++) {
-        err.textContent = `Reading page ${n} of ${pdf.numPages}...`;
-        const page = await pdf.getPage(n), viewport = page.getViewport({ scale: 2.5 });   // about 180 dots per inch
-        const c = document.createElement('canvas');
-        c.width = Math.floor(viewport.width); c.height = Math.floor(viewport.height);
-        const x = c.getContext('2d', { willReadFrequently: true });
-        await page.render({ canvasContext: x, viewport }).promise;
-        pages.push(MidiBlockSheet.readJianpu(x.getImageData(0, 0, c.width, c.height)));
-      }
-    } else {
-      err.textContent = 'Reading the picture...';
-      const img = await createImageBitmap(file);
-      const c = document.createElement('canvas');
-      c.width = img.width; c.height = img.height;
-      const x = c.getContext('2d', { willReadFrequently: true });
-      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0);
-      pages.push(MidiBlockSheet.readJianpu(x.getImageData(0, 0, c.width, c.height)));
-    }
-    const found = pages.reduce((a, p) => a + p.rows, 0);
-    if (!found) throw new Error('no rows of numbered notation were found. It reads printed numbered notation (简谱), not staff notation.');
-    const keyNote = pages.some(p => p.head.key) ? '' : '\n% No key found: 1=C is a guess. Change it to the key on the sheet.';
-    const name = file.name.replace(/[\r\n%]/g, ' ');
-    $('typetext').value = `% Draft read from ${name}: check every bar against the sheet, then Build.${keyNote}\ntitle=${name.replace(/\.[^.]+$/, '')}\n` + MidiBlockSheet.toText(pages);
-    $('typetext').oninput();
-    err.textContent = `Read ${found} row${found === 1 ? '' : 's'} of notes. This is a draft: check it against the sheet.`;
-  } catch (e) { err.style.color = ''; err.textContent = 'Could not read it: ' + (e.message || e); }
-};
-$('typebuild').onclick = () => {
-  try {
-    $('typeerr').style.color = '';
-    const song = M.parseJianpu($('typetext').value);
-    if (!song.msgs.some(m => m.type === 'note_on')) throw new Error('there are no notes yet.');
-    detected = null; $('g-detect').hidden = true;
-    msgs = song.msgs; msgs.names = song.names;
-    fileName = ($('typetext').value.match(/^\s*title=(.+)$/m) || [])[1]?.trim() || 'notes';
-    $('typebox').close();
-    newSong();
-  } catch (e) { $('typeerr').textContent = 'Could not read it: ' + e.message; }
-};
 
 // Ode to Joy (Beethoven, public domain): trumpet melody, harp chords, bass and drums, built as a real MIDI file
 $('example').onclick = () => {
@@ -619,7 +463,7 @@ $('example').onclick = () => {
 };
 
 // ---------- settings ----------
-for (const id of ['hz', 'swap', 'loop', 'compact']) $(id).onchange = () => rebuild();
+for (const id of ['hz', 'swap', 'loop']) $(id).onchange = () => rebuild();
 $('melody').onchange = $('key').onchange = () => detected && applyDetection();
 $('inkey').onchange = () => { $('key').disabled = !$('inkey').checked; if (detected) applyDetection(); };
 // building block pickers: same lists as the Python version (nbdata.json)
@@ -841,7 +685,7 @@ paintAll();
 
 function showLayout() {
   const track = $('layout').value === 'track';
-  $('rowlabel').hidden = $('looplabel').hidden = $('loophelp').hidden = $('compactlabel').hidden = $('compacthelp').hidden = track;
+  $('rowlabel').hidden = $('looplabel').hidden = $('loophelp').hidden = track;
   $('layouthelp').textContent = track
     ? 'Ride a minecart beside the music: lanes run straight along the rail, out and back. Bigger build, everything stays close to you.'
     : 'Compact snake you stand next to; press the button. Sound comes from wherever the snake is playing.';
@@ -925,16 +769,13 @@ function rebuild() {
     const isTrack = $('layout').value === 'track';
     let dropped = 0, build;
     if (isTrack) build = M.buildTrack(steps, hz, arm);          // big chords spill into more lanes, nothing is dropped
-    else { dropped = M.budget(steps, 2 * arm); build = M.buildSong(steps, hz, +$('row').value, arm, $('loop').checked, $('compact').checked); }
+    else { dropped = M.budget(steps, 2 * arm); build = M.buildSong(steps, hz, +$('row').value, arm, $('loop').checked); }
     const nbt = M.nbt(build);
     const byTime = new Map();                          // song game tick -> note blocks playing then
     for (const [k, gt] of build.noteGt) {
       const [x, , z] = k.split(',').map(Number), st = build.blocks.get(k);
-      const [every, times] = build.repeat.get(k) || [0, 1];            // a ring's note blocks play once per lap
-      for (let j = 0; j < times; j++) {
-        if (!byTime.has(gt + j * every)) byTime.set(gt + j * every, []);
-        byTime.get(gt + j * every).push([x, z, st.match(/instrument=(\w+)/)[1], +st.match(/note=(\d+)/)[1]]);
-      }
+      if (!byTime.has(gt)) byTime.set(gt, []);
+      byTime.get(gt).push([x, z, st.match(/instrument=(\w+)/)[1], +st.match(/note=(\d+)/)[1]]);
     }
     result = { build, nbt, timeline: [...byTime].sort((a, b) => a[0] - b[0]) };
     seekGt = Math.min(seekGt, songEnd());              // the song may have got shorter (a cut)
@@ -945,12 +786,6 @@ function rebuild() {
       `Busiest beat: ${steps.get(busiest).size} notes at ${(busiest / hz).toFixed(2)} s`,
       build.track ? `Minecart track: ${build.track.L} blocks each way, ${build.track.lanes} lane${build.track.lanes > 1 ? 's' : ''} (${build.track.even} on even ticks, ${build.track.odd} on odd ticks) on ${build.track.levels} level${build.track.levels > 1 ? 's' : ''}, up to ${build.track.far} blocks from the rail.`
         : twoSnakes ? 'Two snakes (20 Hz): the button starts both.' : 'One snake.'];
-    if ($('compact').checked && !isTrack) {
-      const saved = build.rings.reduce((n, [k, notes]) => n + (k - 1) * notes, 0);
-      lines.push(twoSnakes ? 'Reuse repeats: not used, this song needs two snakes (try 10 Hz).'
-        : build.rings.length ? `Reuse repeats: ${build.rings.length} ring${build.rings.length > 1 ? 's' : ''} replay repeated sections, ${saved} fewer note blocks${build.nudged ? `; ${build.nudged} beats moved 1 tick to match` : ''}.`
-        : 'Reuse repeats: no section of 1.4 s or more is played twice in a row here.');
-    }
     if (build.loopPeriod) {
       const fires = [...build.fire.values()], gap = (build.loopPeriod + Math.min(...fires) - Math.max(...fires)) / 20;
       lines.push(`Loop lever beside the button: turn it on and the song starts again ${gap.toFixed(1)} s after its last note.`);
@@ -1287,7 +1122,7 @@ function showHover(e) {
   let text = '';
   if (n.startsWith('note_block')) {
     const inst = n.match(/instrument=(\w+)/)[1], note = +n.match(/note=(\d+)/)[1], low = M.INSTR[inst].low;
-    text = `Note block: ${inst}, ${note} click${note === 1 ? '' : 's'}${low === null ? '' : ` (${pitchName(low + note)})`}, on ${(b.get(`${x},-1,${z}`) || '').replace(/\[.*/, '').replace(/_/g, ' ')}, plays at ${(result.build.noteGt.get(`${x},0,${z}`) / 20).toFixed(2)} s${result.build.repeat.has(`${x},0,${z}`) ? ` and again every ${(result.build.repeat.get(`${x},0,${z}`)[0] / 20).toFixed(2)} s, ${result.build.repeat.get(`${x},0,${z}`)[1]} times in all (a ring)` : ''}`;
+    text = `Note block: ${inst}, ${note} click${note === 1 ? '' : 's'}${low === null ? '' : ` (${pitchName(low + note)})`}, on ${(b.get(`${x},-1,${z}`) || '').replace(/\[.*/, '').replace(/_/g, ' ')}, plays at ${(result.build.noteGt.get(`${x},0,${z}`) / 20).toFixed(2)} s`;
   } else if (above.startsWith('repeater')) text = `Repeater, ${above.match(/delay=(\d)/)[1]} tick delay`;
   else if (above.startsWith('redstone_wire')) text = 'Redstone dust';
   else if (above.startsWith('powered_rail')) text = x <= 1 ? 'Start rail: put the minecart here' : 'Powered rail (kept on by the redstone block under it)';

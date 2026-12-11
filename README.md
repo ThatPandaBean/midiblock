@@ -8,15 +8,13 @@ Turn a MIDI file, an audio file or a video into a Minecraft Java 26.3 note block
 
 **Start**
 - Drop in a MIDI file, or try the built-in example.
-- Search for a song: Find a song searches [BitMidi](https://bitmidi.com), a free MIDI library (mostly classics, games and older pop), and one click loads a result. For newer songs, the same search opens on [Noteblock World](https://noteblock.world), where people share songs already arranged for note blocks.
-- Type a song in numbered notation (简谱): Type numbered notation opens a box that reads the [jianpu-ly](https://ssb22.user.srcf.net/mwrhome/jianpu-ly.html) text style (`1=C 4/4 4=95`, then `3 2 | 1 7 1 5 5. 2 |`), with chords and several parts (`NextPart`), each its own part with its own instrument. A `.txt` file in that style works too. Read numbered notation sheet fills the box with a draft read from a printed numbered-notation sheet, on your device (`web/sheetread.js`; PDFs are drawn with [PDF.js](https://mozilla.github.io/pdf.js/), loaded only when you open one). Clean, computer-made sheets read almost perfectly; small, dense or watermarked scans come out rough, so check every bar. Staff notation pictures aren't read: turn them into MusicXML with a free app such as Audiveris and drop that in.
 - Drop in sheet music as MusicXML (`.musicxml`, `.xml` or compressed `.mxl`), as MuseScore exports it or a sheet music reader such as [Audiveris](https://github.com/Audiveris/audiveris) (free, reads staff notation from a picture or PDF) makes it. Each part keeps its name and instrument; repeats play once, as written.
 - Drop in a Note Block Studio song (`.nbs`, like the ones you download from Noteblock World). Each instrument in it becomes its own part, and every note keeps the instrument and pitch it was written with.
 - Drop in an audio or video file (mp3, wav, mp4, webm and more). Spotify's Basic Pitch model detects the notes as one piano part.
 
 **Pick a layout**
 - **Minecart track** (default): sit in the cart, press the button, and ride beside the notes as they play, out and back. Fast parts are spread over more lanes, stacked upward in levels of 2 like shelves (4 blocks apart), so every note stays close to the rail.
-- **Snake**: a compact build you stand next to and start with a button. At 20 Hz its two parts (even and odd game ticks) run side by side, turning together. Rows are packed with 3 empty blocks between them; one beat holds 2 notes per arm block (14 by default). Add a loop lever and the song repeats until you turn it off. Tick Reuse repeats and a section played two or more times in a row is built once, as a ring that plays it again (one snake only: 10 Hz, or songs with no odd-tick notes).
+- **Snake**: a compact build you stand next to and start with a button. At 20 Hz its two parts (even and odd game ticks) run side by side, turning together. Rows are packed with 3 empty blocks between them; one beat holds 2 notes per arm block (14 by default). Add a loop lever and the song repeats until you turn it off.
 
 **Shape the song**
 - Pick a level: Beginner (piano, bass, xylophone and drums), Intermediate (adds guitar, flute and bell) or Advanced (every instrument). Every level keeps every note at its own pitch and time; fewer levels just mean fewer different blocks to gather.
@@ -48,19 +46,17 @@ Turn a MIDI file, an audio file or a video into a Minecraft Java 26.3 note block
 
 ## Python version
 
-The same generator as a command line tool, with the same output as the website for MIDI, `.nbs`, numbered notation and MusicXML files:
+The same generator as a command line tool, with the same output as the website for MIDI, `.nbs` and MusicXML files:
 
     pip install mido numpy onnxruntime
     python midi2nb.py song.mid
     python midi2nb.py song.nbs --level beginner
-    python midi2nb.py song.txt
     python midi2nb.py score.mxl
     python midi2nb.py clip.mp3 --strictness standard --save-midi
     python midi2nb.py song.mp3 --melody --in-key
     python midi2nb.py song.mid --layout snake --keep 4-30 --cut 12-14 --mcfunction
     python midi2nb.py song.mid --floor-block cobblestone --beat-block quartz_block --arm-block blue_concrete
     python midi2nb.py song.mid --layout snake --loop --floor-block glass --instrument-block bass=spruce_planks
-    python midi2nb.py song.mid --layout snake --hz 10 --compact
 
 - Audio and video need [ffmpeg](https://ffmpeg.org) on the PATH. The model downloads once into `~/.cache/midiblock`.
 - `python midi2nb.py --help` lists every option.
@@ -103,7 +99,6 @@ Tests:
 
 **Songs from files**
 - Custom sounds in a Note Block Studio song play as piano at the same pitch.
-- Song search needs bitmidi.com to be up. Noteblock World downloads need a free account there, so that part is a link, not a button that loads the song.
 
 **Stalls**
 - Redstone only runs within the server's simulation distance of a player. Walk away from a part that is still playing and it pauses, so the rest comes in late. Stay near the middle, or force-load the build (the `.mcfunction` file has the `/forceload` command at the top).
