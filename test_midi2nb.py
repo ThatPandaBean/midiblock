@@ -187,6 +187,81 @@ def make_test_nbs(path, version=5):
     Path(path).write_bytes(head + body)
 
 
+JIANPU = """title=Test % a comment
+1=Bb 4/4 4=95
+3 2 | 1 7, 1 5, 5,. 2 | KeepLength q2 3 4 2 c3 - 3 2 |
+#4 b7 1' ,135' 1b3 ~ 1b3 q0 s5 s5\\ x x 8 9 |
+L:
+some words here
+
+8=180 6 - - - | 1 ~ 1 |
+NextPart
+instrument=Bass
+6=G 1, - 5,, - | 135 - - - |
+"""
+
+
+def make_test_musicxml(path, compressed=False):
+    """Two parts (a clarinet in B flat, written a tone up, and a piano with two voices and chords), a drum part,
+    ties, a grace note, a rest and a tempo change."""
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1"><part-name>Clarinet &amp; co</part-name><midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>72</midi-program></midi-instrument></score-part>
+    <score-part id="P2"><part-name>Piano</part-name><midi-instrument id="P2-I1"><midi-channel>2</midi-channel><midi-program>1</midi-program></midi-instrument></score-part>
+    <score-part id="P3"><part-name>Drums</part-name><score-instrument id="P3-I36"><instrument-name>Kick</instrument-name></score-instrument>
+      <midi-instrument id="P3-I36"><midi-channel>10</midi-channel><midi-unpitched>36</midi-unpitched></midi-instrument></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions><transpose><diatonic>-1</diatonic><chromatic>-2</chromatic></transpose></attributes>
+      <direction><sound tempo="90"/></direction>
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><tie type="start"/></note>
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><tie type="stop"/></note>
+      <note><grace/><pitch><step>E</step><octave>5</octave></pitch></note>
+      <note><pitch><step>F</step><alter>1</alter><octave>5</octave></pitch><duration>1</duration></note>
+      <note><rest/><duration>1</duration></note>
+    </measure>
+    <measure number="2">
+      <sound tempo="120"/>
+      <note><pitch><step>G</step><octave>5</octave></pitch><duration>8</duration></note>
+    </measure>
+  </part>
+  <part id="P2">
+    <measure number="1">
+      <attributes><divisions>4</divisions></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice></note>
+      <note><chord/><pitch><step>E</step><octave>4</octave></pitch><duration>8</duration></note>
+      <note><pitch><step>B</step><alter>-1</alter><octave>3</octave></pitch><duration>8</duration></note>
+      <backup><duration>16</duration></backup>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration><voice>2</voice></note>
+    </measure>
+    <measure number="2">
+      <note><rest/><duration>4</duration></note>
+      <forward><duration>4</duration></forward>
+      <note><pitch><step>A</step><octave>3</octave></pitch><duration>8</duration></note>
+    </measure>
+  </part>
+  <part id="P3">
+    <measure number="1">
+      <attributes><divisions>1</divisions></attributes>
+      <note><unpitched><display-step>F</display-step><display-octave>4</display-octave></unpitched><duration>1</duration><instrument id="P3-I36"/></note>
+      <note><unpitched><display-step>C</display-step><display-octave>5</display-octave></unpitched><duration>1</duration></note>
+    </measure>
+  </part>
+</score-partwise>
+"""
+    if compressed:
+        import zipfile
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("mimetype", "application/vnd.recordare.musicxml", compress_type=zipfile.ZIP_STORED)
+            z.writestr("META-INF/container.xml", '<?xml version="1.0"?><container><rootfiles><rootfile full-path="score/test.musicxml"/></rootfiles></container>')
+            z.writestr("score/test.musicxml", xml)
+    else:
+        Path(path).write_text(xml, encoding="utf-8")
+
+
 if __name__ == "__main__":
     assert m.fit("harp", 24) == (6, True) and m.fit("harp", 66) == (12, False)
     assert m.place_pitch("harp", 40) == ("bass", 10, "swapped instrument")      # below guitar too, so bass
@@ -208,6 +283,41 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         mid = Path(tmp, "t.mid")
         make_test_midi(mid)
+        # numbered notation: keys, octaves, lengths, chords, ties, rests, drums, tempo changes, parts
+        msgs, names = m.read_jianpu(JIANPU)
+        ons, at = [], 0.0
+        for x in msgs:
+            at += x.time
+            if x.type == "note_on":
+                ons.append((round(at, 6), x.channel, x.note, x.inst))
+        assert names == {0: "Part 1", 9: "Beats", 1: "Part 2"}, names
+        assert ons[:6] == [(0.0, 0, 62, None), (0.0, 1, 46, "bass"), (0.631579, 0, 60, None), (1.263158, 0, 58, None),
+                           (1.263158, 1, 41, "bass"), (1.894737, 0, 57, None)], ons[:6]          # 6=G: 1 is B flat too
+        assert [o for o in ons if o[0] == 11.052632] == [(11.052632, 0, 46, None), (11.052632, 0, 62, None), (11.052632, 0, 77, None)]
+        assert (13.5, 9, 38, None) in ons and (13.578947, 9, 38, None) in ons              # x: drum beats, KeepLength 1/8
+        assert ons[-1] == (15.899123, 0, 58, None) and abs(sum(x.time for x in msgs) - 16.065789) < 1e-5   # 8=180: 90 a minute
+        for bad in ("1 y", "0'", "13x", "1=H", "1" + "'" * 8):
+            try:
+                m.read_jianpu(bad)
+                raise AssertionError(bad)
+            except ValueError:
+                pass
+        # MusicXML: plain and compressed give the same notes
+        make_test_musicxml(Path(tmp, "t.musicxml"))
+        make_test_musicxml(Path(tmp, "t.mxl"), True)
+        msgs, names = m.read_musicxml(Path(tmp, "t.musicxml").read_bytes())
+        assert [(x.type, x.time, x.note) for x in msgs] == [(x.type, x.time, x.note) for x in m.read_musicxml(Path(tmp, "t.mxl").read_bytes())[0]]
+        assert names == {0: "Clarinet & co", 1: "Piano", 9: "Drums"}, names
+        ons, at = [], 0.0
+        for x in msgs:
+            at += x.time
+            if x.type == "program_change":
+                assert (x.channel, x.program) in ((0, 71), (1, 0)), (x.channel, x.program)
+            if x.type == "note_on":
+                ons.append((round(at, 6), x.channel, x.note))
+        assert ons == [(0.0, 0, 72), (0.0, 1, 60), (0.0, 1, 64), (0.0, 1, 48), (0.0, 9, 35), (0.666667, 9, 38), (1.333333, 1, 58),
+                       (2.0, 0, 76), (2.666667, 0, 77), (3.666667, 1, 57)], ons             # tie joined, grace skipped
+        assert abs(sum(x.time for x in msgs) - 4.666667) < 1e-5                            # 90, then 120 a minute
         # Note Block Studio songs: each instrument is its own part, exact notes, drum clicks folded into range
         for version in (5, 0):
             make_test_nbs(Path(tmp, "t.nbs"), version)

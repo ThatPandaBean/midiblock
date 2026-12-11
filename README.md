@@ -9,6 +9,8 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 **Start**
 - Drop in a MIDI file, or try the built-in example.
 - Search for a song: Find a song searches [BitMidi](https://bitmidi.com), a free MIDI library (mostly classics, games and older pop), and one click loads a result. For newer songs, the same search opens on [Noteblock World](https://noteblock.world), where people share songs already arranged for note blocks.
+- Type a song in numbered notation (简谱): Type numbered notation opens a box that reads the [jianpu-ly](https://ssb22.user.srcf.net/mwrhome/jianpu-ly.html) text style (`1=C 4/4 4=95`, then `3 2 | 1 7 1 5 5. 2 |`), with chords and several parts (`NextPart`), each its own part with its own instrument. A `.txt` file in that style works too.
+- Drop in sheet music as MusicXML (`.musicxml`, `.xml` or compressed `.mxl`), as MuseScore exports it or a sheet music reader such as [Audiveris](https://github.com/Audiveris/audiveris) (free, reads staff notation from a picture or PDF) makes it. Each part keeps its name and instrument; repeats play once, as written.
 - Drop in a Note Block Studio song (`.nbs`, like the ones you download from Noteblock World). Each instrument in it becomes its own part, and every note keeps the instrument and pitch it was written with.
 - Drop in an audio or video file (mp3, wav, mp4, webm and more). Spotify's Basic Pitch model detects the notes as one piano part.
 - Record from your microphone: sing, hum or play, press Stop, and the notes are detected the same way. A recording is one instrument (piano, or whichever you pick); the whole tune moves by octaves to fit it, and you can save the recording (under the name in the Name box). A recording keeps one note at a time, so a voice sliding into a note or a ghost note an octave up is left out, and In key is on.
@@ -47,11 +49,13 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 
 ## Python version
 
-The same generator as a command line tool, with the same output as the website for MIDI and `.nbs` files:
+The same generator as a command line tool, with the same output as the website for MIDI, `.nbs`, numbered notation and MusicXML files:
 
     pip install mido numpy onnxruntime
     python midi2nb.py song.mid
     python midi2nb.py song.nbs --level beginner
+    python midi2nb.py song.txt
+    python midi2nb.py score.mxl
     python midi2nb.py clip.mp3 --strictness standard --save-midi
     python midi2nb.py song.mp3 --melody --in-key
     python midi2nb.py song.mid --layout snake --keep 4-30 --cut 12-14 --mcfunction

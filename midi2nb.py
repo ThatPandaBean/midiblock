@@ -117,15 +117,16 @@ NBS_INSTRUMENTS = ["harp", "bass", "basedrum", "snare", "hat", "guitar", "flute"
                    "trumpet", "trumpet_exposed", "trumpet_weathered", "trumpet_oxidized"]
 
 
-class NbsNote:
-    """A note-on or note-off from an .nbs song, shaped like a mido message (type, time, channel, note, velocity)
-    plus the note block instrument it was written for (inst) and, for drums, the click count (drum_note)."""
-    def __init__(self, type, time, channel, note, velocity, inst, drum_note=None):
+class Msg:
+    """A message from a file mido can't read (.nbs, numbered notation, MusicXML), shaped like a mido one (type, time,
+    channel, note, velocity, program), plus the note block instrument it was written for (inst) and an .nbs drum's
+    click count (drum_note)."""
+    def __init__(self, type, time=0, channel=0, note=0, velocity=0, inst=None, drum_note=None, program=0):
         self.type, self.time, self.channel, self.note, self.velocity = type, time, channel, note, velocity
-        self.inst, self.drum_note = inst, drum_note
+        self.inst, self.drum_note, self.program = inst, drum_note, program
 
     def copy(self, **changes):
-        n = NbsNote(self.type, self.time, self.channel, self.note, self.velocity, self.inst, self.drum_note)
+        n = Msg(self.type, self.time, self.channel, self.note, self.velocity, self.inst, self.drum_note, self.program)
         n.__dict__.update(changes)
         return n
 
@@ -200,9 +201,9 @@ def read_nbs(data):
         n = key - 33
         velocity = max(1, min(127, round(vel * volume.get(layer, 100) / 100 * 127 / 100)))
         if INSTR[name]["low"] is None:
-            msg = NbsNote("note_on", 0, ch, 60, velocity, name, n + 12 * ((n < 0) * -(n // 12) - (n > 24) * ((n - 13) // 12)))
+            msg = Msg("note_on", 0, ch, 60, velocity, name, n + 12 * ((n < 0) * -(n // 12) - (n > 24) * ((n - 13) // 12)))
         else:
-            msg = NbsNote("note_on", 0, ch, INSTR[name]["low"] + n, velocity, name)
+            msg = Msg("note_on", 0, ch, INSTR[name]["low"] + n, velocity, name)
         events.append((tick / tempo, msg))
         events.append((tick / tempo, msg.copy(type="note_off", velocity=0)))
     out, prev = [], 0.0
@@ -210,6 +211,256 @@ def read_nbs(data):
         out.append(msg.copy(time=at - prev))
         prev = at
     return out, (original + " - " if original else "") + title if title else None
+
+
+# ---------- written music: numbered notation (jianpu) and MusicXML -> the same messages a MIDI gives ----------
+STEPS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def notes_to_messages(notes, tempos, programs=None):
+    """notes: [channel, start beat, length in beats, MIDI note, velocity, instrument or None] (beats are quarter
+    notes); tempos: (beat, quarter notes per minute), 120 until the first; programs: channel -> General MIDI program.
+    -> messages with times in seconds, as a MIDI file gives."""
+    tempos = sorted(tempos, key=lambda x: x[0])
+
+    def sec(b):
+        t, pb, q = 0.0, 0.0, 120.0
+        for tb, tq in tempos:
+            if tb > b:
+                break
+            t += (tb - pb) * 60 / q
+            pb, q = tb, tq
+        return t + (b - pb) * 60 / q
+
+    events = [(0.0, Msg("program_change", channel=ch, program=pr)) for ch, pr in sorted((programs or {}).items())]
+    for ch, start, length, note, vel, inst in notes:
+        on = Msg("note_on", 0, ch, note, vel, inst)
+        events += [(sec(start), on), (sec(start + length), on.copy(type="note_off", velocity=0))]
+    out, prev = [], 0.0
+    for at, msg in sorted(events, key=lambda e: e[0]):              # stable
+        out.append(msg.copy(time=at - prev))
+        prev = at
+    return out
+
+
+def read_jianpu(text):
+    """Numbered notation (jianpu) typed in the jianpu-ly text style (https://ssb22.user.srcf.net/mwrhome/jianpu-ly.html)
+    -> (messages, part names). 1=C or 6=A sets the key (1=C makes 1 middle C),
+    4=95 the tempo, 4/4 is skipped. Notes 1-7 (0 a rest, x a drum beat, 8 9 = 1' 2'), # and b, ' and , for octaves,
+    q s d h (or \\) for eighth, 16th, 32nd, 64th notes, c a quarter, . dotted, - holds one more beat, ~ ties to the
+    next note, digits together are a chord (135), KeepLength keeps the last length, NextPart starts the next part,
+    instrument=flute names a part's note block instrument. Lyrics, titles, bar lines, slurs and dynamics are skipped."""
+    notes, tempos, names = [], [], {0: "Part 1"}
+    tonic, part, pos, last, tie, keep, keep_dur, inst, skipping = 60, 0, 0.0, None, False, False, 1.0, None, False
+    channel = lambda p: p if p < 9 else p + 1                     # 10 is the drum channel
+    for ln, line in enumerate(text.split("\n"), 1):
+        s = line.split("%")[0].strip()
+        if skipping:                                              # a lyrics block runs to the next empty line
+            skipping = bool(s)
+            continue
+        if s in ("L:", "H:"):
+            skipping = True
+            continue
+        if re.match(r"^[LH]:", s):
+            continue
+        m = re.match(r"^([A-Za-z][A-Za-z ]*)=(.*)$", s)
+        if m:                                                     # title=, composer=, instrument= ...
+            if m.group(1).strip().lower() == "instrument":
+                val = m.group(2).strip().lower().replace(" ", "_")
+                inst = {"piano": "harp"}.get(val, val) if {"piano": "harp"}.get(val, val) in INSTR else None
+            continue
+        for tok in s.split():
+            if re.fullmatch(r"[|:]+", tok) or tok in ("(", ")") or tok.startswith(("\\", '^"', '_"')):
+                continue
+            if tok == "NextPart":
+                part, pos, last, tie, inst, keep, keep_dur = part + 1, 0.0, None, False, None, False, 1.0
+                if channel(part) > 15:
+                    raise ValueError(f"line {ln}: more than 15 parts")
+                names[channel(part)] = f"Part {part + 1}"
+                continue
+            if tok == "KeepLength":
+                keep = True
+                continue
+            if re.fullmatch(r"\d+/\d+(,\d+)?", tok):
+                continue
+            m = re.fullmatch(r"([1-7])=([A-Ga-g])([#b]?)", tok)
+            if m:
+                pc = (STEPS[m.group(2).upper()] + {"#": 1, "b": -1, "": 0}[m.group(3)] - SCALE[int(m.group(1)) - 1]) % 12
+                tonic = 60 + pc if pc < 6 else 48 + pc
+                continue
+            m = re.fullmatch(r"(\d+)=(\d+)", tok)
+            if m:
+                tempos.append((pos, int(m.group(2)) * 4 / int(m.group(1))))
+                continue
+            if tok == "-":
+                for n in last or ():
+                    n[2] += 1
+                pos += 1
+                continue
+            if tok == "~":
+                tie = True
+                continue
+            items, acc, octv, letter, slashes, dots = [], 0, 0, None, 0, 0   # a note, chord, rest or drum beat
+            left = sum(c in "0123456789x" for c in tok)
+            for c in tok:
+                if c in "0123456789x":
+                    items.append([c, acc, octv])
+                    acc = octv = 0
+                    left -= 1
+                elif c in "#b":
+                    if left:
+                        acc += 1 if c == "#" else -1
+                    elif items:
+                        items[-1][1] += 1 if c == "#" else -1
+                    else:
+                        raise ValueError(f"line {ln}: can't read {tok!r}")
+                elif c in "',":
+                    if items:
+                        items[-1][2] += 1 if c == "'" else -1
+                    else:
+                        octv += 1 if c == "'" else -1
+                elif c in "qsdhc" and letter is None:
+                    letter = c
+                elif c == "\\":
+                    slashes += 1
+                elif c == ".":
+                    dots += 1
+                else:
+                    raise ValueError(f"line {ln}: can't read {tok!r}")
+            if not items or (len(items) > 1 and any(i[0] in "0x" for i in items)) or (items[0][0] in "0x" and (items[0][1] or items[0][2])):
+                raise ValueError(f"line {ln}: can't read {tok!r}")
+            base = {"q": .5, "s": .25, "d": .125, "h": .0625, "c": 1}.get(letter, 1) * .5 ** slashes
+            if keep:
+                if letter or slashes:
+                    keep_dur = base
+                else:
+                    base = keep_dur
+            dur = base * (2 - .5 ** dots)
+            if items[0][0] == "0":
+                last, tie = None, False
+            elif items[0][0] == "x":
+                last, tie = [[9, pos, dur, 38, 100, None]], False
+                notes += last
+                names[9] = "Beats"
+            else:
+                pitches = []
+                for d, a, o in items:
+                    k = int(d) - 1
+                    pitches.append(tonic + SCALE[k % 7] + 12 * (k // 7) + a + 12 * o)
+                if not all(0 <= q <= 127 for q in pitches):
+                    raise ValueError(f"line {ln}: {tok!r} is out of range")
+                if tie and last and sorted(n[3] for n in last) == sorted(pitches):
+                    for n in last:
+                        n[2] += dur
+                else:
+                    last = [[channel(part), pos, dur, q, 100, inst] for q in pitches]
+                    notes += last
+                tie = False
+            pos += dur
+    return notes_to_messages(notes, tempos), names
+
+
+def read_musicxml(data):
+    """MusicXML bytes (.musicxml or .xml, or a compressed .mxl), as MuseScore or the free Audiveris sheet reader
+    export them -> (messages, part names). Each part is its own channel with its General MIDI program (drum parts
+    on channel 10); ties are joined, grace notes skipped, and repeats played once, as written."""
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+    if data[:2] == b"PK":
+        z = zipfile.ZipFile(io.BytesIO(data))
+        files, path = z.namelist(), None
+        if "META-INF/container.xml" in files:
+            rf = ET.fromstring(z.read("META-INF/container.xml")).find(".//rootfile")
+            path = rf.get("full-path") if rf is not None else None
+        path = path or next((f for f in files if f.lower().endswith((".xml", ".musicxml")) and not f.startswith("META-INF")), None)
+        if not path:
+            raise ValueError("there is no score inside that .mxl file")
+        data = z.read(path)
+    root = ET.fromstring(data)
+    if root.tag == "score-timewise":
+        raise ValueError("that MusicXML is written measure by measure (timewise); export it part by part (partwise)")
+    if root.tag != "score-partwise":
+        raise ValueError("that is not a MusicXML score")
+    info = {}
+    for sp in root.iter("score-part"):
+        prog, chan = sp.findtext(".//midi-program"), sp.findtext(".//midi-channel")
+        unp = {mi.get("id"): int(mi.findtext("midi-unpitched")) - 1 for mi in sp.iter("midi-instrument") if mi.findtext("midi-unpitched")}
+        info[sp.get("id")] = ((sp.findtext("part-name") or "").strip(), int(prog) - 1 if prog else 0, bool(chan) and int(chan) == 10, unp)
+    notes, tempos, programs, names, count = [], [], {}, {}, 0
+    for part in root.findall("part"):
+        name, prog, drums, unp = info.get(part.get("id"), ("", 0, False, {}))
+        if drums:
+            ch = 9
+        else:
+            ch = count if count < 9 else count + 1
+            count += 1
+            if ch > 15:
+                raise ValueError("that score has more than 15 parts")
+            programs[ch] = prog
+        names.setdefault(ch, name or f"Part {len(names) + 1}")
+        div, pos, trans, last_start, ties = 1.0, 0.0, 0, 0.0, {}
+        for measure in part.findall("measure"):
+            for el in measure:
+                if el.tag == "attributes":
+                    if el.findtext("divisions"):
+                        div = float(el.findtext("divisions"))
+                    tr = el.find("transpose")
+                    if tr is not None:                                # a transposing instrument: written -> sounding
+                        trans = int(tr.findtext("chromatic") or 0) + 12 * int(tr.findtext("octave-change") or 0)
+                elif el.tag == "backup":
+                    pos -= float(el.findtext("duration")) / div
+                elif el.tag == "forward":
+                    pos += float(el.findtext("duration")) / div
+                elif el.tag in ("direction", "sound"):
+                    snd = el if el.tag == "sound" else el.find("sound")
+                    if snd is not None and snd.get("tempo"):
+                        tempos.append((pos, float(snd.get("tempo"))))
+                elif el.tag == "note":
+                    if el.find("grace") is not None or el.find("cue") is not None:
+                        continue
+                    dur = float(el.findtext("duration") or 0) / div
+                    if el.find("chord") is not None:
+                        start = last_start
+                    else:
+                        start, last_start = pos, pos
+                        pos += dur
+                    p, u = el.find("pitch"), el.find("unpitched")
+                    if el.find("rest") is not None or (p is None and u is None):
+                        continue
+                    if p is not None:
+                        nch = ch
+                        note = (int(p.findtext("octave")) + 1) * 12 + STEPS[p.findtext("step").strip()] + round(float(p.findtext("alter") or 0)) + trans
+                    else:
+                        ins = el.find("instrument")
+                        nch, note = 9, unp.get(ins.get("id") if ins is not None else None, 38)
+                    kinds, key = [t.get("type") for t in el.findall("tie")], (nch, note)
+                    if "stop" in kinds and key in ties and abs(ties[key][1] + ties[key][2] - start) < 1e-6:
+                        n = ties[key]
+                        n[2] += dur
+                    else:
+                        n = [nch, start, dur, note, 100, None]
+                        notes.append(n)
+                    if "start" in kinds:
+                        ties[key] = n
+                    else:
+                        ties.pop(key, None)
+    return notes_to_messages(notes, tempos, programs), names
+
+
+def read_song(path):
+    """A song file mido can't read -> messages, or None for a MIDI file."""
+    suffix = Path(path).suffix.lower()
+    try:
+        if suffix == ".nbs":
+            return read_nbs(Path(path).read_bytes())[0]
+        if suffix in (".txt", ".jianpu", ".jly"):
+            return read_jianpu(Path(path).read_text(encoding="utf-8-sig"))[0]
+        if suffix in (".musicxml", ".xml", ".mxl"):
+            return read_musicxml(Path(path).read_bytes())[0]
+    except ValueError as e:
+        sys.exit(f"could not read {Path(path).name}: {e}")
+    return None
 
 
 def cut_messages(messages, a, b, cuts):
@@ -265,9 +516,8 @@ def read_notes(path, rules, transpose=0, hz=10, sustain=0.0, swap=True, keep=Non
     held = defaultdict(list)                     # (channel, pitch) -> indexes into hits, oldest first
     hits = []                                    # [start s, end s, instrument, note, velocity]
     rep = defaultdict(int)
-    if isinstance(path, (str, Path)) and str(path).lower().endswith(".nbs"):
-        messages = read_nbs(Path(path).read_bytes())[0]
-    else:
+    messages = read_song(path) if isinstance(path, (str, Path)) else None
+    if messages is None:
         messages = list(mido.MidiFile(path)) if isinstance(path, (str, Path)) else list(path)
     if keep is not None or cuts:
         a, b = keep if keep is not None else (0.0, math.inf)
@@ -1642,7 +1892,7 @@ def main(argv=None):
     if not Path(a.midi).is_file():
         sys.exit(f"file not found: {a.midi}")
     source, swap = a.midi, not a.no_swap
-    if Path(a.midi).suffix.lower() not in (".mid", ".midi", ".nbs"):
+    if Path(a.midi).suffix.lower() not in (".mid", ".midi", ".nbs", ".txt", ".jianpu", ".jly", ".musicxml", ".xml", ".mxl"):
         if not 1 <= a.max_at_once <= 9 or not 0 <= a.quiet <= 127:
             sys.exit("--max-at-once must be 1 to 9 and --quiet 0 to 127")
         if not 0 <= a.chord_window <= 200:

@@ -194,6 +194,234 @@ function parseNbs(buf) {
   return { msgs, title: title ? (original ? original + ' - ' : '') + title : null };
 }
 
+// ---------- written music: numbered notation (jianpu) and MusicXML, same as ../midi2nb.py ----------
+const STEPS = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }, MAJOR = [0, 2, 4, 5, 7, 9, 11];
+
+// notes: [channel, start beat, length in beats, MIDI note, velocity, instrument or null] (beats are quarter notes);
+// tempos: [beat, quarter notes per minute], 120 until the first; programs: Map channel -> General MIDI program.
+// -> messages with times in seconds, as a MIDI file gives (notes_to_messages)
+function notesToMessages(notes, tempos, programs = new Map()) {
+  tempos = [...tempos].sort((a, b) => a[0] - b[0]);
+  const sec = b => {
+    let t = 0, pb = 0, q = 120;
+    for (const [tb, tq] of tempos) { if (tb > b) break; t += (tb - pb) * 60 / q; pb = tb; q = tq; }
+    return t + (b - pb) * 60 / q;
+  };
+  const events = [...programs].sort((a, b) => a[0] - b[0]).map(([ch, pr]) => [0, { type: 'program_change', channel: ch, program: pr, time: 0 }]);
+  for (const [ch, start, length, note, vel, inst] of notes) {
+    const on = { type: 'note_on', time: 0, channel: ch, note, velocity: vel, inst };
+    events.push([sec(start), on], [sec(start + length), { ...on, type: 'note_off', velocity: 0 }]);
+  }
+  events.sort((a, b) => a[0] - b[0]);                  // stable
+  let prev = 0;
+  return events.map(([at, m]) => { const r = { ...m, time: at - prev }; prev = at; return r; });
+}
+
+// numbered notation typed in the jianpu-ly text style -> { msgs, names: Map channel -> part name } (read_jianpu)
+function parseJianpu(text) {
+  const notes = [], tempos = [], names = new Map([[0, 'Part 1']]);
+  let tonic = 60, part = 0, pos = 0, last = null, tie = false, keep = false, keepDur = 1, inst = null, skipping = false;
+  const channel = p => (p < 9 ? p : p + 1);
+  text.split('\n').forEach((line, idx) => {
+    const ln = idx + 1, s = line.split('%')[0].trim();
+    const bad = tok => new Error(`line ${ln}: can't read "${tok}"`);
+    if (skipping) { skipping = !!s; return; }
+    if (s === 'L:' || s === 'H:') { skipping = true; return; }
+    if (/^[LH]:/.test(s)) return;
+    let m = /^([A-Za-z][A-Za-z ]*)=(.*)$/.exec(s);
+    if (m) {
+      if (m[1].trim().toLowerCase() === 'instrument') {
+        const val = m[2].trim().toLowerCase().replace(/ /g, '_'), name = val === 'piano' ? 'harp' : val;
+        inst = INSTR[name] ? name : null;
+      }
+      return;
+    }
+    for (const tok of s.split(/\s+/).filter(Boolean)) {
+      if (/^[|:]+$/.test(tok) || tok === '(' || tok === ')' || tok.startsWith('\\') || tok.startsWith('^"') || tok.startsWith('_"')) continue;
+      if (tok === 'NextPart') {
+        part++; pos = 0; last = null; tie = false; inst = null; keep = false; keepDur = 1;
+        if (channel(part) > 15) throw new Error(`line ${ln}: more than 15 parts`);
+        names.set(channel(part), `Part ${part + 1}`);
+        continue;
+      }
+      if (tok === 'KeepLength') { keep = true; continue; }
+      if (/^\d+\/\d+(,\d+)?$/.test(tok)) continue;
+      if ((m = /^([1-7])=([A-Ga-g])([#b]?)$/.exec(tok))) {
+        const pc = (((STEPS[m[2].toUpperCase()] + ({ '#': 1, b: -1, '': 0 })[m[3]] - MAJOR[+m[1] - 1]) % 12) + 12) % 12;
+        tonic = pc < 6 ? 60 + pc : 48 + pc;
+        continue;
+      }
+      if ((m = /^(\d+)=(\d+)$/.exec(tok))) { tempos.push([pos, parseInt(m[2]) * 4 / parseInt(m[1])]); continue; }
+      if (tok === '-') { for (const n of last || []) n[2] += 1; pos += 1; continue; }
+      if (tok === '~') { tie = true; continue; }
+      const items = [];                                 // a note, chord, rest or drum beat
+      let acc = 0, octv = 0, letter = null, slashes = 0, dots = 0, left = [...tok].filter(c => '0123456789x'.includes(c)).length;
+      for (const c of tok) {
+        if ('0123456789x'.includes(c)) { items.push([c, acc, octv]); acc = octv = 0; left--; }
+        else if (c === '#' || c === 'b') {
+          if (left) acc += c === '#' ? 1 : -1;
+          else if (items.length) items[items.length - 1][1] += c === '#' ? 1 : -1;
+          else throw bad(tok);
+        } else if (c === "'" || c === ',') {
+          if (items.length) items[items.length - 1][2] += c === "'" ? 1 : -1;
+          else octv += c === "'" ? 1 : -1;
+        } else if ('qsdhc'.includes(c) && letter === null) letter = c;
+        else if (c === '\\') slashes++;
+        else if (c === '.') dots++;
+        else throw bad(tok);
+      }
+      if (!items.length || (items.length > 1 && items.some(i => '0x'.includes(i[0]))) || ('0x'.includes(items[0][0]) && (items[0][1] || items[0][2]))) throw bad(tok);
+      let base = ({ q: 0.5, s: 0.25, d: 0.125, h: 0.0625, c: 1 })[letter] ?? 1;
+      base *= 0.5 ** slashes;
+      if (keep) { if (letter || slashes) keepDur = base; else base = keepDur; }
+      const dur = base * (2 - 0.5 ** dots);
+      if (items[0][0] === '0') { last = null; tie = false; }
+      else if (items[0][0] === 'x') { last = [[9, pos, dur, 38, 100, null]]; tie = false; notes.push(...last); names.set(9, 'Beats'); }
+      else {
+        const pitches = items.map(([d, a, o]) => { const k = +d - 1; return tonic + MAJOR[k % 7] + 12 * Math.floor(k / 7) + a + 12 * o; });
+        if (!pitches.every(q => q >= 0 && q <= 127)) throw new Error(`line ${ln}: "${tok}" is out of range`);
+        const sorted = a => [...a].sort((x, y) => x - y).join();
+        if (tie && last && sorted(last.map(n => n[3])) === sorted(pitches)) for (const n of last) n[2] += dur;
+        else { last = pitches.map(q => [channel(part), pos, dur, q, 100, inst]); notes.push(...last); }
+        tie = false;
+      }
+      pos += dur;
+    }
+  });
+  return { msgs: notesToMessages(notes, tempos), names };
+}
+
+// a small XML reader for MusicXML (the tests run this file in Node, which has no DOMParser). Each element:
+// { tag, attrs, children, text } where text is what comes before the first child, as Python's ElementTree has it.
+function parseXml(src) {
+  const doc = { tag: '#doc', attrs: {}, children: [], text: '' }, stack = [doc];
+  const decode = s => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, e) => e[0] === '#'
+    ? String.fromCodePoint(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : +e.slice(1)) : { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[e.toLowerCase()]);
+  const tagRe = /<(\/?)([^\s/>]+)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y, attrRe = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let i = 0;
+  const bad = () => new Error('that is not a readable MusicXML file');
+  while (i < src.length) {
+    const lt = src.indexOf('<', i), top = stack[stack.length - 1];
+    if (!top.children.length) top.text += decode(src.slice(i, lt < 0 ? src.length : lt));
+    if (lt < 0) break;
+    let end;
+    if (src.startsWith('<!--', lt)) end = src.indexOf('-->', lt) + 3;
+    else if (src.startsWith('<![CDATA[', lt)) { const e = src.indexOf(']]>', lt); if (e < 0) throw bad(); if (!top.children.length) top.text += src.slice(lt + 9, e); end = e + 3; }
+    else if (src.startsWith('<?', lt)) end = src.indexOf('?>', lt) + 2;
+    else if (src.startsWith('<!', lt)) {                // <!DOCTYPE ...>, maybe with [ ... ]
+      let j = lt + 2, depth = 0;
+      for (; j < src.length; j++) { if (src[j] === '[') depth++; else if (src[j] === ']') depth--; else if (src[j] === '>' && depth <= 0) break; }
+      end = j + 1;
+    } else {
+      tagRe.lastIndex = lt;
+      const m = tagRe.exec(src);
+      if (!m) throw bad();
+      if (m[1]) { if (stack.length < 2 || top.tag !== m[2]) throw bad(); stack.pop(); }
+      else {
+        const el = { tag: m[2], attrs: {}, children: [], text: '' };
+        for (const a of m[3].matchAll(attrRe)) el.attrs[a[1]] = decode(a[2] ?? a[3]);
+        top.children.push(el);
+        if (!m[4]) stack.push(el);
+      }
+      end = tagRe.lastIndex;
+    }
+    if (end < lt + 2) throw bad();
+    i = end;
+  }
+  if (stack.length !== 1 || !doc.children.length) throw bad();
+  return doc.children[0];
+}
+const xChild = (el, tag) => el.children.find(c => c.tag === tag) || null;
+const xText = (el, tag) => { const c = xChild(el, tag); return c ? c.text : null; };
+function* xIter(el, tag) { if (el.tag === tag) yield el; for (const c of el.children) yield* xIter(c, tag); }
+const xFirst = (el, tag) => { for (const c of el.children) { const f = xIter(c, tag).next().value; if (f) return f; } return null; };
+
+// a .mxl is a zip: read its files with the browser's own decompression -> Map name -> bytes
+async function unzip(buf) {
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), files = new Map();
+  let e = buf.length - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('that .mxl file is damaged');
+  let p = v.getUint32(e + 16, true);
+  for (let k = v.getUint16(e + 10, true); k > 0; k--) {
+    if (v.getUint32(p, true) !== 0x02014b50) throw new Error('that .mxl file is damaged');
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true);
+    const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nl)), off = v.getUint32(p + 42, true);
+    const data = buf.subarray(off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true)).subarray(0, size);
+    files.set(name, method === 0 ? data
+      : new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
+    p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return files;
+}
+
+// MusicXML bytes (.musicxml/.xml or compressed .mxl) -> { msgs, names } (read_musicxml)
+async function parseMusicXml(buf) {
+  if (buf[0] === 0x50 && buf[1] === 0x4b) {             // "PK": a zip
+    const files = await unzip(buf);
+    let path = null;
+    if (files.has('META-INF/container.xml')) { const rf = xFirst(parseXml(new TextDecoder().decode(files.get('META-INF/container.xml'))), 'rootfile'); path = rf ? rf.attrs['full-path'] ?? null : null; }
+    path = path || [...files.keys()].find(f => /\.(xml|musicxml)$/i.test(f) && !f.startsWith('META-INF')) || null;
+    if (!path || !files.has(path)) throw new Error('there is no score inside that .mxl file');
+    buf = files.get(path);
+  }
+  const enc = buf[0] === 0xff && buf[1] === 0xfe ? 'utf-16le' : buf[0] === 0xfe && buf[1] === 0xff ? 'utf-16be' : 'utf-8';
+  const root = parseXml(new TextDecoder(enc).decode(buf));
+  if (root.tag === 'score-timewise') throw new Error('that MusicXML is written measure by measure (timewise); export it part by part (partwise)');
+  if (root.tag !== 'score-partwise') throw new Error('that is not a MusicXML score');
+  const info = new Map();
+  for (const sp of xIter(root, 'score-part')) {
+    const prog = xFirst(sp, 'midi-program'), chan = xFirst(sp, 'midi-channel'), unp = new Map();
+    for (const mi of xIter(sp, 'midi-instrument')) if (xText(mi, 'midi-unpitched')) unp.set(mi.attrs.id, parseInt(xText(mi, 'midi-unpitched')) - 1);
+    info.set(sp.attrs.id, [(xText(sp, 'part-name') || '').trim(), prog && prog.text ? parseInt(prog.text) - 1 : 0, !!(chan && chan.text) && parseInt(chan.text) === 10, unp]);
+  }
+  const notes = [], tempos = [], programs = new Map(), names = new Map();
+  let count = 0;
+  for (const part of root.children.filter(c => c.tag === 'part')) {
+    const [name, prog, drums, unp] = info.get(part.attrs.id) || ['', 0, false, new Map()];
+    let ch;
+    if (drums) ch = 9;
+    else {
+      ch = count < 9 ? count : count + 1;
+      count++;
+      if (ch > 15) throw new Error('that score has more than 15 parts');
+      programs.set(ch, prog);
+    }
+    if (!names.has(ch)) names.set(ch, name || `Part ${names.size + 1}`);
+    let div = 1, pos = 0, trans = 0, lastStart = 0;
+    const ties = new Map();
+    for (const measure of part.children.filter(c => c.tag === 'measure')) for (const el of measure.children) {
+      if (el.tag === 'attributes') {
+        if (xText(el, 'divisions')) div = parseFloat(xText(el, 'divisions'));
+        const tr = xChild(el, 'transpose');
+        if (tr) trans = parseInt(xText(tr, 'chromatic') || 0) + 12 * parseInt(xText(tr, 'octave-change') || 0);
+      } else if (el.tag === 'backup') pos -= parseFloat(xText(el, 'duration')) / div;
+      else if (el.tag === 'forward') pos += parseFloat(xText(el, 'duration')) / div;
+      else if (el.tag === 'direction' || el.tag === 'sound') {
+        const snd = el.tag === 'sound' ? el : xChild(el, 'sound');
+        if (snd && snd.attrs.tempo) tempos.push([pos, parseFloat(snd.attrs.tempo)]);
+      } else if (el.tag === 'note') {
+        if (xChild(el, 'grace') || xChild(el, 'cue')) continue;
+        const dur = parseFloat(xText(el, 'duration') || 0) / div;
+        let start;
+        if (xChild(el, 'chord')) start = lastStart;
+        else { start = lastStart = pos; pos += dur; }
+        const p = xChild(el, 'pitch'), u = xChild(el, 'unpitched');
+        if (xChild(el, 'rest') || (!p && !u)) continue;
+        let nch, note;
+        if (p) { nch = ch; note = (parseInt(xText(p, 'octave')) + 1) * 12 + STEPS[xText(p, 'step').trim()] + pyRound(parseFloat(xText(p, 'alter') || 0)) + trans; }
+        else { const ins = xChild(el, 'instrument'), id = ins ? ins.attrs.id : undefined; nch = 9; note = unp.has(id) ? unp.get(id) : 38; }
+        const kinds = el.children.filter(c => c.tag === 'tie').map(c => c.attrs.type), key = `${nch},${note}`;
+        let n;
+        if (kinds.includes('stop') && ties.has(key) && Math.abs(ties.get(key)[1] + ties.get(key)[2] - start) < 1e-6) { n = ties.get(key); n[2] += dur; }
+        else { n = [nch, start, dur, note, 100, null]; notes.push(n); }
+        if (kinds.includes('start')) ties.set(key, n); else ties.delete(key);
+      }
+    }
+  }
+  return { msgs: notesToMessages(notes, tempos, programs), names };
+}
+
 function parseMidi(buf) {
   const bad = () => { throw new Error('this is not a MIDI file, or it is damaged.'); };
   if (buf.length < 14 || String.fromCharCode(...buf.subarray(0, 4)) !== 'MThd') bad();
@@ -1205,5 +1433,5 @@ async function gzip(bytes) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-g.MidiBlock = { setBlocks, blocks, buildTrack, cartPos, TRACK_OFFSET, cutter, DATA, INSTR, INSTR_ORDER, parseMidi, parseNbs, readNotes, budget, layout, buildSong, nbt, gzip, mcfunction, materials, fit, placePitch, autoInstrument, pyRound };
+g.MidiBlock = { setBlocks, blocks, buildTrack, cartPos, TRACK_OFFSET, cutter, DATA, INSTR, INSTR_ORDER, parseMidi, parseNbs, parseJianpu, parseMusicXml, readNotes, budget, layout, buildSong, nbt, gzip, mcfunction, materials, fit, placePitch, autoInstrument, pyRound };
 })(globalThis);

@@ -36,6 +36,9 @@ tmp = ${JSON.stringify(tmp)}
 t.make_test_midi(os.path.join(tmp, 'song.mid'))
 t.make_test_nbs(os.path.join(tmp, 'song.nbs'))
 t.make_test_nbs(os.path.join(tmp, 'old.nbs'), 0)
+open(os.path.join(tmp, 'song.txt'), 'w', encoding='utf-8').write(t.JIANPU)
+t.make_test_musicxml(os.path.join(tmp, 'score.musicxml'))
+t.make_test_musicxml(os.path.join(tmp, 'score.mxl'), True)
 out = []
 for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop, compact, level in json.loads(sys.argv[1]):
     m.set_blocks(*blk)
@@ -124,6 +127,11 @@ cases.push(                                            // levels: fewer instrume
   ['song.nbs', { ch2: 'banjo', ch3: 'off' }, 2, 32, 7, 20, 0.5, true, [0.5, 3], [[1, 1.5]], false, 'snake', [null, null, null], false, false, 'beginner'],
   ['song.nbs', {}, 0, 0, 4, 20, 0.5, true, null, [], false, 'track', [null, null, null], false, false, 'intermediate'],
   ['old.nbs', {}, 0, 32, 7, 10, 0.5, true, null, [], false, 'snake', [null, null, null], false, false, 'advanced'],
+  // numbered notation and MusicXML
+  ['song.txt', {}, 0, 32, 7, 20, 0.5, true, null, [], false, 'snake', [null, null, null], false, false, 'advanced'],
+  ['song.txt', { ch1: 'flute' }, 0, 0, 4, 20, 0.5, true, [1, 12], [[3, 4]], false, 'track', [null, null, null], false, false, 'beginner'],
+  ['score.musicxml', {}, 0, 32, 7, 20, 0.5, true, null, [], false, 'snake', [null, null, null], false, false, 'advanced'],
+  ['score.mxl', { ch10: 'off' }, -3, 32, 7, 10, 0.3, false, null, [], false, 'snake', [null, null, null], true, false, 'intermediate'],
 );
 const ref = JSON.parse(execFileSync('python', ['-c', py, JSON.stringify(cases)], { encoding: 'utf8', maxBuffer: 1 << 28 }));
 
@@ -133,7 +141,8 @@ for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, b
   M.setBlocks(...blk);
   try {
     const bytes = new Uint8Array(readFileSync(join(tmp, name)));
-    let msgs = name.endsWith('.nbs') ? M.parseNbs(bytes).msgs : M.parseMidi(bytes);
+    let msgs = name.endsWith('.nbs') ? M.parseNbs(bytes).msgs : name.endsWith('.txt') ? M.parseJianpu(new TextDecoder().decode(bytes)).msgs
+      : /\.(musicxml|mxl)$/.test(name) ? (await M.parseMusicXml(bytes)).msgs : M.parseMidi(bytes);
     if (keep || cuts.length) msgs = M.cutter(...(keep || [0, Infinity]), cuts).apply(msgs);
     const { steps, rep } = M.readNotes(msgs, rules, tr, hz, sus, swap, dd, level);
     let b;

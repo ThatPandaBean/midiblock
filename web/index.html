@@ -34,6 +34,13 @@
   #found button { flex: none; text-align: left; display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px }
   #found button span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   #found button span:last-child { color: #999; flex: none }
+  #typebox { width: min(720px, 92vw); background: #1b1b20; color: #ddd; border: 1px solid #444; border-radius: 10px; padding: 14px }
+  #typebox::backdrop { background: #000a }
+  #typebox textarea { width: 100%; height: 42vh; box-sizing: border-box; font: 14px/1.5 ui-monospace, Consolas, monospace; color: inherit; background: #111114; border: 1px solid #444; border-radius: 6px; padding: 8px; resize: vertical }
+  #typebox h2 { margin: 0 0 6px; font-size: 16px }
+  #typebox small { display: block; color: #aaa; margin: 6px 0; line-height: 1.5 }
+  #typebox code { color: #e6739f }
+  #typeerr { color: #ff8a8a; min-height: 1.2em; margin: 4px 0 }
   #savename { flex: 1; min-width: 0; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 6px 8px }
   #cuts input, .times input { width: 64px; font: inherit; color: inherit; background: #222227; border: 1px solid #444; border-radius: 6px; padding: 4px }
   #cuts button { padding: 2px 8px }
@@ -117,18 +124,31 @@
   <canvas id="strip" hidden aria-label="Song timeline: drag the pink handles to set what to keep, drag across it to cut a section out, click a cut to remove it"></canvas>
   <label id="drop" tabindex="0">
     <strong>Drop a MIDI file here</strong>
-    <span>or click to choose one. Audio, video and Note Block Studio (.nbs) files work too.</span>
+    <span>or click to choose one. Audio, video, Note Block Studio (.nbs), sheet music (MusicXML: .musicxml, .mxl) and numbered notation (.txt) work too.</span>
     <small>Your file stays on your device.</small>
-    <input id="file" type="file" accept=".mid,.midi,.nbs,audio/midi,audio/x-midi" hidden>
+    <input id="file" type="file" accept=".mid,.midi,.nbs,.musicxml,.xml,.mxl,.txt,.jianpu,audio/midi,audio/x-midi" hidden>
   </label>
   <div id="hover"></div>
   <div id="status" role="status" aria-live="polite"></div>
 </main>
+<dialog id="typebox" aria-labelledby="typetitle">
+  <h2 id="typetitle">Type numbered notation (简谱)</h2>
+  <textarea id="typetext" spellcheck="false" aria-label="Numbered notation"></textarea>
+  <small>Written like <a href="https://ssb22.user.srcf.net/mwrhome/jianpu-ly.html" target="_blank" rel="noopener">jianpu-ly</a>:
+    <code>1=C</code> key (or <code>6=A</code> for a minor key), <code>4=95</code> tempo, <code>4/4</code> and <code>|</code> are skipped.
+    Notes <code>1</code> to <code>7</code>, <code>0</code> a rest, <code>x</code> a drum beat. <code>1'</code> and <code>1,</code> an octave up or down, <code>#4</code> <code>b7</code> sharp and flat.
+    <code>q1</code> eighth, <code>s1</code> sixteenth, <code>1.</code> dotted, <code>1 -</code> held a beat longer, <code>1 ~ 1</code> tied.
+    Digits together are a chord: <code>135</code>. <code>NextPart</code> starts another part (like the left hand); <code>instrument=flute</code> names its note block instrument.
+    Lyrics lines (<code>L:</code>, <code>H:</code>) and <code>title=</code> are fine to leave in. Your text is kept in this browser.</small>
+  <div id="typeerr" role="alert"></div>
+  <div class="row"><button id="typeexample">Example</button><button id="typeclose">Close</button><button id="typebuild">Build</button></div>
+</dialog>
 <aside>
   <div id="side">
   <h1><svg viewBox='0 0 16 16' width='34' height='34' shape-rendering='crispEdges' aria-hidden='true'><rect width='16' height='16' fill='#3d2218'/><rect x='1' y='1' width='14' height='14' fill='#7a4a33'/><rect x='1' y='4' width='14' height='1' fill='#6a3f2c'/><rect x='1' y='11' width='14' height='1' fill='#6a3f2c'/><rect x='3' y='3' width='10' height='10' fill='#24150f'/><rect x='9' y='4' width='1' height='6' fill='#e6739f'/><rect x='10' y='4' width='1' height='1' fill='#e6739f'/><rect x='10' y='5' width='2' height='1' fill='#e6739f'/><rect x='11' y='6' width='1' height='2' fill='#e6739f'/><rect x='6' y='9' width='3' height='1' fill='#e6739f'/><rect x='5' y='10' width='4' height='1' fill='#e6739f'/><rect x='5' y='11' width='3' height='1' fill='#e6739f'/></svg>MidiBlock</h1>
   <div class="row"><button id="choose">Choose MIDI</button><button id="example">Example song</button></div>
   <button id="detect">Detect from audio or video</button>
+  <button id="type">Type numbered notation</button>
   <input id="mediafile" type="file" accept="audio/*,video/*" hidden>
   <div class="row"><button id="record">Record from microphone</button><button id="saverec" hidden>Save recording</button></div>
   <small>Makes a Sponge .schem for Minecraft Java 26.3. Paste it with WorldEdit or Litematica. Detection runs on your device and works best on one instrument; songs with drums and singing come out messy. A recording becomes one instrument (piano unless you change it under Instruments); notes outside its range move by octaves.</small>
@@ -269,7 +289,7 @@ for (const el of [drop, $('map')]) {
 }
 drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } });
 
-const isMidi = file => /\.(midi?|nbs)$/i.test(file.name) || /midi|\/mid$/i.test(file.type);
+const isMidi = file => /\.(midi?|nbs|musicxml|xml|mxl|txt|jianpu|jly)$/i.test(file.name) || /midi|\/mid$/i.test(file.type);
 $('legend').addEventListener('change', e => {
   const i = e.target.dataset.inst;
   if (!i) return;
@@ -598,6 +618,14 @@ async function loadFile(file) {
       const song = M.parseNbs(bytes);
       msgs = song.msgs;
       fileName = file.name.replace(/\.nbs$/i, '') || song.title || 'song';
+    } else if (/\.(musicxml|xml|mxl)$/i.test(file.name)) {   // sheet music from MuseScore or a sheet reader
+      const song = await M.parseMusicXml(bytes);
+      msgs = song.msgs; msgs.names = song.names;
+      fileName = file.name.replace(/\.(musicxml|xml|mxl)$/i, '') || 'song';
+    } else if (/\.(txt|jianpu|jly)$/i.test(file.name)) {      // numbered notation as text
+      const song = M.parseJianpu(new TextDecoder().decode(bytes));
+      msgs = song.msgs; msgs.names = song.names;
+      fileName = file.name.replace(/\.(txt|jianpu|jly)$/i, '') || 'song';
     } else {
       msgs = M.parseMidi(bytes);
       fileName = file.name.replace(/\.(mid|midi)$/i, '') || 'song';
@@ -606,6 +634,33 @@ async function loadFile(file) {
   } catch (e) { status('Could not read the file: ' + e.message, true); }
   $('file').value = '';
 }
+
+// ---------- type numbered notation ----------
+const TYPE_EXAMPLE = `title=Ode to Joy
+% Beethoven, public domain. Melody, then a bass part.
+1=C 4/4 4=110
+3 3 4 5 | 5 4 3 2 | 1 1 2 3 | 3. q2 2 - |
+3 3 4 5 | 5 4 3 2 | 1 1 2 3 | 2. q1 1 - |
+NextPart
+instrument=bass
+1, - 5,, - | 1, - 5,, - | 1, - 4,, - | 5,, - 5,, - |
+1, - 5,, - | 1, - 5,, - | 1, - 5,, - | 1, - - - |`;
+$('typetext').value = localStorage.getItem('midiblock-typed') ?? TYPE_EXAMPLE;
+$('typetext').oninput = () => localStorage.setItem('midiblock-typed', $('typetext').value);
+$('type').onclick = () => { $('typeerr').textContent = ''; $('typebox').showModal(); };
+$('typeclose').onclick = () => $('typebox').close();
+$('typeexample').onclick = () => { $('typetext').value = TYPE_EXAMPLE; $('typetext').oninput(); };
+$('typebuild').onclick = () => {
+  try {
+    const song = M.parseJianpu($('typetext').value);
+    if (!song.msgs.some(m => m.type === 'note_on')) throw new Error('there are no notes yet.');
+    detected = null; $('g-detect').hidden = true;
+    msgs = song.msgs; msgs.names = song.names;
+    fileName = ($('typetext').value.match(/^\s*title=(.+)$/m) || [])[1]?.trim() || 'notes';
+    $('typebox').close();
+    newSong();
+  } catch (e) { $('typeerr').textContent = 'Could not read it: ' + e.message; }
+};
 
 // Ode to Joy (Beethoven, public domain): trumpet melody, harp chords, bass and drums, built as a real MIDI file
 $('example').onclick = () => {
@@ -895,18 +950,19 @@ function newSong() {
   box.textContent = '';
   const chanList = [...M.readNotes(msgs).channels].sort((a, b) => a[0] - b[0]);
   for (const [ch, prog] of chanList) {
-    const auto = msgs.nbs ? msgs.nbs.get(ch) : M.autoInstrument(ch, prog);
+    const written = (msgs.find(m => m.type === 'note_on' && m.channel === ch && m.inst) || {}).inst;   // .nbs, instrument=
+    const auto = written || M.autoInstrument(ch, prog);
     const sel = document.createElement('select');
-    sel.add(new Option(ch === 9 && !msgs.nbs ? 'Auto (drum kit)' : `Auto (${instLabel(auto)})`, ''));
+    sel.add(new Option(ch === 9 && !written ? 'Auto (drum kit)' : `Auto (${instLabel(auto)})`, ''));
     for (const name of M.INSTR_ORDER) sel.add(new Option(instLabel(name), name));
     sel.onchange = () => { if (sel.value) rules['ch' + (ch + 1)] = sel.value; else delete rules['ch' + (ch + 1)]; rebuild(); };
     const box1 = document.createElement('input');
     box1.type = 'checkbox'; box1.checked = true; box1.setAttribute('aria-label', `Include channel ${ch + 1}`);
     box1.onchange = () => { if (box1.checked) muted.delete(ch); else muted.add(ch); sel.disabled = !box1.checked; rebuild(); };
     const label = document.createElement('label'), name = document.createElement('span');
-    name.textContent = msgs.detected ? 'Detected' : msgs.nbs ? instLabel(auto) : `Ch ${ch + 1}`;
+    name.textContent = msgs.detected ? 'Detected' : msgs.names?.get(ch) ?? (msgs.nbs ? instLabel(auto) : `Ch ${ch + 1}`);
     label.append(box1, name, sel);
-    label.title = msgs.nbs ? `Note Block Studio ${instLabel(auto)} part` : ch === 9 ? 'Channel 10: drums' : `Channel ${ch + 1}: General MIDI program ${prog + 1}`;
+    label.title = msgs.nbs ? `Note Block Studio ${instLabel(auto)} part` : msgs.names?.has(ch) ? `${msgs.names.get(ch)}: ${instLabel(auto)}` : ch === 9 ? 'Channel 10: drums' : `Channel ${ch + 1}: General MIDI program ${prog + 1}`;
     box.append(label);
   }
   if (!chanList.length) box.innerHTML = '<small>No channels with notes.</small>';
