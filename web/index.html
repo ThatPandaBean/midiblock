@@ -140,7 +140,9 @@
     <code>q1</code> eighth, <code>s1</code> sixteenth, <code>1.</code> dotted, <code>1 -</code> held a beat longer, <code>1 ~ 1</code> tied.
     Digits together are a chord: <code>135</code>. <code>NextPart</code> starts another part (like the left hand); <code>instrument=flute</code> names its note block instrument.
     Lyrics lines (<code>L:</code>, <code>H:</code>) and <code>title=</code> are fine to leave in. Your text is kept in this browser.</small>
+  <small>Have the sheet as a picture or PDF? <b>Read a picture or PDF</b> fills the box with a draft from printed numbered notation, read on your device. Clean, computer-made sheets read best; dense, small or watermarked scans need a lot of fixing, so check every bar before you build. For staff notation (five lines), use a free app such as <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a> or <a href="https://musescore.org" target="_blank" rel="noopener">MuseScore</a> to make a MusicXML file and drop that into MidiBlock instead.</small>
   <div id="typeerr" role="alert"></div>
+  <div class="row"><button id="typeread">Read a picture or PDF</button><input id="typepic" type="file" accept="image/*,.pdf,application/pdf" hidden></div>
   <div class="row"><button id="typeexample">Example</button><button id="typeclose">Close</button><button id="typebuild">Build</button></div>
 </dialog>
 <aside>
@@ -240,6 +242,8 @@
       <p>Minecart track: straight lanes of repeaters run beside the rail, out on one side and back on the other, and every beat sits where the cart will be when it plays. Fast parts are dealt out to more lanes, stacked upward in levels of two like shelves, so every lane stays close to the rail. Snake: a flat snake of repeaters, its rows packed 3 blocks apart. Each beat is a white block. Chords hang off it as an arm of redstone dust to one side, with note blocks on both sides of the arm one level down, each on its instrument block. At 20 Hz, a second snake plays the notes that fall between repeater ticks. A small piston, log and leaves gadget next to the start block starts it 11 game ticks after the button.</p></details>
     <details><summary>Why does part of it stall or fall behind?</summary>
       <p>Minecraft only runs redstone within the server's simulation distance of a player (often 6 to 10 chunks, about 100 to 160 blocks). If you walk away from a part that is still playing, or a big snake reaches beyond that distance, that part pauses and everything after it comes in late. Stay near the middle of the build, or keep it all loaded with <code>/forceload add x1 z1 x2 z2</code> using two opposite corners of the build (up to 256 chunks, about 256 by 256 blocks, per command; needs operator rights; <code>/forceload remove all</code> undoes it). The .mcfunction file has the command ready at the top.</p></details>
+    <details><summary>Can it read sheet music?</summary>
+      <p>Numbered notation (简谱): in Type numbered notation, <b>Read a picture or PDF</b> turns a picture or PDF of a printed sheet into a draft you check and fix, all on your device. Clean, computer-made sheets read almost perfectly; small, dense or watermarked scans come out rough. Staff notation (five lines): MidiBlock can't read pictures of it. Turn the sheet into a MusicXML file with a free app such as <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a> (reads printed sheets and PDFs on your computer), or download the song as MusicXML from <a href="https://musescore.com" target="_blank" rel="noopener">MuseScore</a>, then drop the .musicxml or .mxl file here.</p></details>
     <details><summary>Where does the .mcfunction go?</summary>
       <p>Put it in a datapack (<code>data/&lt;name&gt;/function/</code>), run <code>/reload</code>, stand where the build's lowest corner should go, and run <code>/function &lt;name&gt;:&lt;file&gt;</code>. It needs no mods.</p></details>
     <details><summary>Why do fast notes merge?</summary>
@@ -261,6 +265,7 @@
   </div>
 </aside>
 <script src="core.js"></script>
+<script src="sheetread.js"></script>
 <script>
 'use strict';
 const M = MidiBlock, $ = id => document.getElementById(id);
@@ -650,8 +655,52 @@ $('typetext').oninput = () => localStorage.setItem('midiblock-typed', $('typetex
 $('type').onclick = () => { $('typeerr').textContent = ''; $('typebox').showModal(); };
 $('typeclose').onclick = () => $('typebox').close();
 $('typeexample').onclick = () => { $('typetext').value = TYPE_EXAMPLE; $('typetext').oninput(); };
+// read a picture or PDF of printed numbered notation into a draft (sheetread.js); PDFs are drawn with PDF.js
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/';
+$('typeread').onclick = () => $('typepic').click();
+$('typepic').onchange = async () => {
+  const file = $('typepic').files[0];
+  $('typepic').value = '';
+  if (!file) return;
+  const err = $('typeerr');
+  err.style.color = '#aaa';                            // progress and the result: grey; errors: red
+  try {
+    const pages = [];
+    if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+      err.textContent = 'Loading the PDF reader (first time only)...';
+      const pdfjs = await import(PDFJS + 'pdf.min.mjs');
+      pdfjs.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
+      const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+      for (let n = 1; n <= Math.min(pdf.numPages, 20); n++) {
+        err.textContent = `Reading page ${n} of ${pdf.numPages}...`;
+        const page = await pdf.getPage(n), viewport = page.getViewport({ scale: 2.5 });   // about 180 dots per inch
+        const c = document.createElement('canvas');
+        c.width = Math.floor(viewport.width); c.height = Math.floor(viewport.height);
+        const x = c.getContext('2d', { willReadFrequently: true });
+        await page.render({ canvasContext: x, viewport }).promise;
+        pages.push(MidiBlockSheet.readJianpu(x.getImageData(0, 0, c.width, c.height)));
+      }
+    } else {
+      err.textContent = 'Reading the picture...';
+      const img = await createImageBitmap(file);
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const x = c.getContext('2d', { willReadFrequently: true });
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0);
+      pages.push(MidiBlockSheet.readJianpu(x.getImageData(0, 0, c.width, c.height)));
+    }
+    const found = pages.reduce((a, p) => a + p.rows, 0);
+    if (!found) throw new Error('no rows of numbered notation were found. It reads printed numbered notation (简谱), not staff notation.');
+    const keyNote = pages.some(p => p.head.key) ? '' : '\n% No key found: 1=C is a guess. Change it to the key on the sheet.';
+    const name = file.name.replace(/[\r\n%]/g, ' ');
+    $('typetext').value = `% Draft read from ${name}: check every bar against the sheet, then Build.${keyNote}\ntitle=${name.replace(/\.[^.]+$/, '')}\n` + MidiBlockSheet.toText(pages);
+    $('typetext').oninput();
+    err.textContent = `Read ${found} row${found === 1 ? '' : 's'} of notes. This is a draft: check it against the sheet.`;
+  } catch (e) { err.style.color = ''; err.textContent = 'Could not read it: ' + (e.message || e); }
+};
 $('typebuild').onclick = () => {
   try {
+    $('typeerr').style.color = '';
     const song = M.parseJianpu($('typetext').value);
     if (!song.msgs.some(m => m.type === 'note_on')) throw new Error('there are no notes yet.');
     detected = null; $('g-detect').hidden = true;
