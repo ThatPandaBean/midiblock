@@ -2,7 +2,7 @@
 
 **Try it: https://midiblock.vercel.app**
 
-Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block build. Save it as a schematic and paste it with WorldEdit or Litematica, or place it with a datapack function. Everything runs in your browser: no server, no account, no API key, and your files are never uploaded.
+Turn a MIDI file, an audio file or a video into a Minecraft Java 26.3 note block build. Save it as a schematic and paste it with WorldEdit or Litematica, or place it with a datapack function. Everything runs in your browser: no server, no account, no API key, and your files are never uploaded.
 
 ## What you can do
 
@@ -13,7 +13,6 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 - Drop in sheet music as MusicXML (`.musicxml`, `.xml` or compressed `.mxl`), as MuseScore exports it or a sheet music reader such as [Audiveris](https://github.com/Audiveris/audiveris) (free, reads staff notation from a picture or PDF) makes it. Each part keeps its name and instrument; repeats play once, as written.
 - Drop in a Note Block Studio song (`.nbs`, like the ones you download from Noteblock World). Each instrument in it becomes its own part, and every note keeps the instrument and pitch it was written with.
 - Drop in an audio or video file (mp3, wav, mp4, webm and more). Spotify's Basic Pitch model detects the notes as one piano part.
-- Record from your microphone: sing, hum or play, press Stop, and the notes are detected the same way. A recording is one instrument (piano, or whichever you pick); the whole tune moves by octaves to fit it, and you can save the recording (under the name in the Name box). A recording keeps one note at a time, so a voice sliding into a note or a ghost note an octave up is left out, and In key is on.
 
 **Pick a layout**
 - **Minecart track** (default): sit in the cart, press the button, and ride beside the notes as they play, out and back. Fast parts are spread over more lanes, stacked upward in levels of 2 like shelves (4 blocks apart), so every note stays close to the rail.
@@ -25,7 +24,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 - Transpose, 20 Hz or 10 Hz timing, sustain for held notes.
 - Notes outside an instrument's two octaves move to a related instrument, or by octaves.
 - Cut it: keep one range and remove sections, on a timeline under the map.
-- For detected audio: In key (guess the song's key and move notes that land outside it, like a hummed note between two notes, to the nearest note in it; for a recording, each note's pitch is measured from your voice and snapped to the key, allowing for your own tuning), a Key picker for when the guess is wrong (best guesses first), Melody only (keep just the top line, usually the singing or lead, and leave out the chords and bass under it), strictness, joining held notes the detector split into quick repeats, chord snapping, a quiet-note cutoff and a max-notes-at-once limit.
+- For detected audio: In key (guess the song's key and move notes that land outside it, like a hummed note between two notes, to the nearest note in it), a Key picker for when the guess is wrong (best guesses first), Melody only (keep just the top line, usually the singing or lead, and leave out the chords and bass under it), strictness, joining held notes the detector split into quick repeats, chord snapping, a quiet-note cutoff and a max-notes-at-once limit.
 
 **Pick the blocks**
 - Swap the floor, beat and arm blocks (smooth stone, white and light gray concrete by default) for cheaper or nicer ones: cobblestone, stone bricks, deepslate, quartz, any concrete color and more. The floor can also be glass or stained glass.

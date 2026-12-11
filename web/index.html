@@ -153,8 +153,7 @@
   <button id="typeread" title="Reads a picture or PDF of printed numbered notation (简谱) into a draft you check in the typing box">Read numbered notation sheet</button>
   <input id="typepic" type="file" accept="image/*,.pdf,application/pdf" hidden>
   <input id="mediafile" type="file" accept="audio/*,video/*" hidden>
-  <div class="row"><button id="record">Record from microphone</button><button id="saverec" hidden>Save recording</button></div>
-  <small>Makes a Sponge .schem for Minecraft Java 26.3. Paste it with WorldEdit or Litematica. Detection runs on your device and works best on one instrument; songs with drums and singing come out messy. A recording becomes one instrument (piano unless you change it under Instruments); notes outside its range move by octaves.</small>
+  <small>Makes a Sponge .schem for Minecraft Java 26.3. Paste it with WorldEdit or Litematica. Detection runs on your device and works best on one instrument; songs with drums and singing come out messy.</small>
 
   <details class="group" id="g-find"><summary>Find a song</summary><div class="body">
     <div class="row"><input id="q" type="search" placeholder="Song or artist" aria-label="Song or artist"><button id="find">Search</button></div>
@@ -195,7 +194,7 @@
   <details class="group" id="g-detect" hidden><summary>Detection</summary><div class="body">
     <label>In key <input id="inkey" type="checkbox"></label>
     <label>Key <select id="key"><option value="">Auto</option></select></label>
-    <small>Guesses the key and moves notes that fall outside it (usually a sung or hummed note between two notes) to the nearest note in the key. On for microphone recordings. If it still sounds off, pick the next key in the list: the best guesses come first.</small>
+    <small>Guesses the key and moves notes that fall outside it (usually a sung or hummed note between two notes) to the nearest note in the key. If it still sounds off, pick the next key in the list: the best guesses come first.</small>
     <label>Melody only <input id="melody" type="checkbox"></label>
     <small>Keeps only the top line at each moment (usually the singing or lead) and leaves out the chords and bass under it. Try it on full songs.</small>
     <label>Strictness <input id="strict" type="range" min="0" max="4" value="2"><output for="strict"></output></label>
@@ -349,34 +348,6 @@ $('find').onclick = () => findSongs();
 $('q').onkeydown = e => { if (e.key === 'Enter') findSongs(); };
 $('nbw').onclick = () => window.open('https://noteblock.world/search?q=' + encodeURIComponent($('q').value.trim()), '_blank', 'noopener');
 
-// ---------- microphone ----------
-let recorder = null, recording = null;                // recording: the last one, to save
-$('record').onclick = async () => {
-  if (recorder) return recorder.stop();
-  if (detecting) return;
-  let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-  catch { return status("Could not use the microphone. Allow it for this site in the browser's settings, then try again.", true); }
-  const r = new MediaRecorder(stream), chunks = [], start = performance.now();
-  recorder = r;
-  const label = () => { const s = Math.floor((performance.now() - start) / 1000); $('record').textContent = `Stop recording (${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')})`; return s; };
-  const timer = setInterval(() => { if (label() >= 600) r.stop(); }, 250);   // detection takes up to 10 minutes
-  r.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-  r.onstop = async () => {
-    clearInterval(timer);
-    stream.getTracks().forEach(t => t.stop());
-    recorder = null;
-    $('record').textContent = 'Record from microphone';
-    const type = r.mimeType || 'audio/webm', ext = type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'm4a' : 'webm';
-    recording = { blob: new Blob(chunks, { type }), ext };
-    $('saverec').hidden = false;
-    await detectFile(new File([recording.blob], 'recording.' + ext, { type }), true);
-  };
-  r.start(250);
-  label();
-  status('Recording: sing or play, then press Stop.');
-};
-$('saverec').onclick = () => recording && download(recording.blob, saveName() + '.' + recording.ext);
 $('mediafile').onchange = e => { e.target.files[0] && detectFile(e.target.files[0]); e.target.value = ''; };
 
 let detected = null;
@@ -392,8 +363,7 @@ const JOIN = [null, 1, 1.2, 1.4, Infinity], JOIN_NAMES = ['off', 'only if quiete
 // neighbour the song uses more. chosen: a key number to use instead of the guess.
 // Returns { notes, key, moved, ranking: every key, best fit first }.
 const SCALE = [0, 2, 4, 5, 7, 9, 11], KEY_NAMES = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
-function inKey(notes, fine = null, chosen = null) {
-  if (fine) return snapToKey(notes, fine, chosen);
+function inKey(notes, chosen = null) {
   const w = Array(12).fill(0);
   for (const n of notes) w[n.pitchMidi % 12] += n.durationSeconds;
   const total = w.reduce((a, b) => a + b, 0), fit = k => SCALE.reduce((a, d) => a + w[(k + d) % 12], 0);
@@ -410,95 +380,6 @@ function inKey(notes, fine = null, chosen = null) {
     return { ...n, pitchMidi: l > 0 ? up : l < 0 ? down : w[up % 12] >= w[down % 12] ? up : down };
   });
   return { notes, key, moved, ranking };
-}
-// a voice's own tuning can sit between two piano notes and drift, so rounding each note flips some of them
-// off key. For a recording (fine: each note's measured pitch, in fractional semitones) find the key and the
-// singer's tuning offset that fit the notes best together, then put every note on the nearest note of that key.
-// A singer halfway between two keys fits both about equally on closeness alone. The wrong one usually merges
-// notes that were hummed a step apart into one, so each merged step adds to the cost; the Key picker is there
-// for when it still guesses wrong.
-// ponytail: 0.25 per merged step, picked on two hummed recordings (0.2 to 0.3 got both right); retune with more.
-function snapToKey(notes, fine, chosen) {
-  const fits = [];
-  for (let k = 0; k < 12; k++) {
-    let bestK = null;
-    for (let c = -0.4; c < 0.41; c += 0.05) {         // up to 0.4 semitone: further is really the next key
-      let cost = 0, prev = null;
-      notes.forEach((n, i) => {
-        const p = nearestInKey(fine[i] - c, k), d = p - (fine[i] - c);
-        cost += n.durationSeconds * d * d;
-        if (prev && Math.abs(fine[i] - prev.f) > 0.5 && p === prev.p) cost += 0.25;
-        prev = { f: fine[i], p };
-      });
-      if (!bestK || cost < bestK.cost - 1e-9) bestK = { cost, c, k };
-    }
-    fits.push(bestK);
-  }
-  fits.sort((a, b) => a.cost - b.cost || a.k - b.k);
-  const best = chosen === null ? fits[0] : fits.find(f => f.k === chosen), ranking = fits.map(f => f.k);
-  let moved = 0;
-  notes = notes.map((n, i) => { const p = nearestInKey(fine[i] - best.c, best.k); if (p !== n.pitchMidi) moved++; return { ...n, pitchMidi: p }; });
-  return { notes, key: best.k, moved, ranking };
-}
-function nearestInKey(f, k) {
-  let p = Math.round(f);
-  if (!SCALE.includes(((p - k) % 12 + 12) % 12)) p = f > p ? p + 1 : p - 1;   // between two key notes: the closer one
-  return p;
-}
-// each note's pitch in a one-voice recording, measured with YIN (de Cheveigne and Kawahara 2002) on the audio at
-// 11025 Hz: the median of the steady middle of the note, in fractional MIDI notes. Basic Pitch finds when notes
-// start and end; its own fine pitch leans sharp by a varying amount. Falls back to Basic Pitch's note if the
-// voice is not clear there or the two disagree by more than 2 semitones (an octave slip).
-function measurePitches(notes, audio) {
-  const x = new Float32Array(audio.length >> 1);
-  for (let i = 0; i < x.length; i++) x[i] = (audio[2 * i] + audio[2 * i + 1]) / 2;
-  const SR = 11025, W = 512, MIN = 11, MAX = 184;       // 60 to 1000 Hz
-  const d = new Float32Array(MAX + 1);
-  return notes.map(n => {
-    const found = [];
-    const a = Math.round((n.startTimeSeconds + Math.min(0.04, n.durationSeconds / 4)) * SR);
-    const b = Math.round((n.startTimeSeconds + n.durationSeconds - Math.min(0.04, n.durationSeconds / 4)) * SR);
-    for (let s = a; s + W + MAX < x.length && s <= Math.max(a, b - W); s += 110) {
-      let sum = 0, tau = -1;
-      for (let t = 1; t <= MAX; t++) {
-        let v = 0;
-        for (let j = 0; j < W; j++) { const e = x[s + j] - x[s + j + t]; v += e * e; }
-        sum += v; d[t] = v * t / (sum || 1);
-      }
-      for (let t = MIN; t < MAX; t++) if (d[t] < 0.15) {
-        while (t + 1 < MAX && d[t + 1] < d[t]) t++;
-        const den = d[t - 1] - 2 * d[t] + d[t + 1];      // parabola through the dip: a fraction of a sample
-        tau = t + (den > 0 ? (d[t - 1] - d[t + 1]) / (2 * den) : 0);
-        break;
-      }
-      if (tau > 0) found.push(69 + 12 * Math.log2(SR / tau / 440));
-    }
-    found.sort((p, q) => p - q);
-    const m = found.length ? found[found.length >> 1] : null;
-    return m !== null && Math.abs(m - n.pitchMidi) <= 2 ? m : n.pitchMidi;
-  });
-}
-// one note at a time (microphone recordings: one voice). A short, weaker note right before a note within 2
-// semitones is the voice sliding into it: dropped. Notes that overlap a little are trimmed; a note mostly
-// under another (an octave ghost) loses to the louder one.
-// ponytail: fixed limits (0.15 s, 0.75 as loud, 0.05 s gap) picked on one hummed recording; tune if singing differs.
-function oneAtATime(notes) {
-  notes = [...notes].sort((a, b) => a.startTimeSeconds - b.startTimeSeconds);
-  const end = n => n.startTimeSeconds + n.durationSeconds;
-  notes = notes.filter((n, i) => {
-    const next = notes[i + 1];
-    return !(next && n.durationSeconds < 0.15 && n.amplitude < 0.75 * next.amplitude &&
-      next.startTimeSeconds - end(n) < 0.05 && next.startTimeSeconds >= n.startTimeSeconds && Math.abs(next.pitchMidi - n.pitchMidi) <= 2);
-  });
-  const out = [];
-  for (const n of notes) {
-    const last = out[out.length - 1];
-    if (!last || n.startTimeSeconds >= end(last) - 0.02) { out.push(n); continue; }
-    if (end(last) - n.startTimeSeconds < 0.5 * Math.min(n.durationSeconds, last.durationSeconds))
-      out[out.length - 1] = { ...last, durationSeconds: n.startTimeSeconds - last.startTimeSeconds }, out.push(n);
-    else if (n.amplitude > last.amplitude) out[out.length - 1] = n;
-  }
-  return out;
 }
 // melody only (same as ../midi2nb.py melody_only): a note stays only if nothing higher is sounding when it starts
 function melodyOnly(notes) {
@@ -528,10 +409,9 @@ function applyDetection(first = false) {
     if (groupStart !== null && n.startTimeSeconds - groupStart < win) return { ...n, durationSeconds: n.durationSeconds + n.startTimeSeconds - groupStart, startTimeSeconds: groupStart };
     groupStart = n.startTimeSeconds; return n;
   });
-  if (detected.mic) notes = oneAtATime(notes);
   let keyNote = '';
   if ($('inkey').checked) {
-    const k = inKey(notes, detected.mic ? measurePitches(notes, detected.audio) : null, $('key').value === '' ? null : +$('key').value);
+    const k = inKey(notes, $('key').value === '' ? null : +$('key').value);
     const sel = $('key'), was = sel.value, ord = ['best fit', '2nd guess', '3rd guess'];
     sel.textContent = '';
     sel.add(new Option(`Auto (${KEY_NAMES[k.ranking[0]]} major)`, ''));
@@ -559,7 +439,6 @@ function applyDetection(first = false) {
   let prev = 0;
   for (const [t, isOn, pitch, vel] of ev) { list.push({ type: isOn ? 'note_on' : 'note_off', channel: 0, note: pitch, velocity: vel, time: t - prev }); prev = t; }
   list.detected = true;
-  list.mic = !!detected.mic;                           // a microphone recording: one instrument, octave moves
   msgs = list;
   if (first) newSong(); else rebuild();
   const kept = found - notes.length;
@@ -572,7 +451,7 @@ for (const id of ['strict', 'join', 'chord', 'quiet', 'maxat']) {
   $(id).oninput = () => { show(); clearTimeout(applyDetection.t); applyDetection.t = setTimeout(() => detected && applyDetection(), 200); };
 }
 
-async function detectFile(file, mic = false) {
+async function detectFile(file) {
   if (detecting) return;
   detecting = true;
   $('detect').disabled = true;
@@ -599,9 +478,9 @@ async function detectFile(file, mic = false) {
     await model.evaluateModel(mono, (f, o, c) => { frames.push(...f); onsets.push(...o); contours.push(...c); },
       p => status(`Detecting notes: ${Math.round(p * 100)}%`));
     const notes = mod.noteFramesToTime(mod.addPitchBendsToNoteEvents(contours, mod.outputToNotesPoly(frames, onsets, 0.25, 0.25, 5)));
-    detected = { frames, onsets, contours, mic, audio: mono };   // the slow part is done; sliders only redo the rest
-    $('inkey').checked = !!mic;
-    $('key').value = ''; $('key').disabled = !mic;
+    detected = { frames, onsets, contours };           // the slow part is done; sliders only redo the rest
+    $('inkey').checked = false;
+    $('key').value = ''; $('key').disabled = true;
     fileName = file.name.replace(/\.[^.]+$/, '') || 'detected';
     $('g-detect').hidden = false;
     $('g-detect').open = true;
@@ -1029,20 +908,8 @@ function rebuild() {
     M.setBlocks($('blkfloor').value, $('blkbeat').value, $('blkarm').value, instBlocks());
     const eff = { ...rules };
     for (const ch of muted) eff['ch' + (ch + 1)] = 'off';
-    const swap = !msgs.mic && $('swap').checked && (msgs.detected ? DETECT_SWAP : true);
-    let shift = +$('transpose').value, octaves = 0;
-    if (msgs.mic) {                                    // one instrument: move the whole tune by the octaves that fit it best,
-      const inst = eff.ch1 || 'harp', low = M.INSTR[inst].low;   // so only the notes still outside get folded
-      if (low !== null) {
-        const pitches = cutMsgs(msgs).filter(m2 => m2.type === 'note_on' && m2.velocity).map(m2 => m2.note + shift);
-        let best = -1;
-        for (const k of [0, -1, 1, -2, 2, -3, 3]) {
-          const fits = pitches.filter(p2 => p2 + 12 * k >= low && p2 + 12 * k <= low + 24).length;
-          if (fits > best) { best = fits; octaves = k; }
-        }
-        shift += 12 * octaves;
-      }
-    }
+    const swap = $('swap').checked && (msgs.detected ? DETECT_SWAP : true);
+    const shift = +$('transpose').value;
     const { steps, rep } = M.readNotes(cutMsgs(msgs), eff, shift, hz, +$('sustain').value, swap, !!msgs.detected, LEVEL_NAMES[+$('level').value]);
     if (!steps.size && cutActive()) throw new Error('nothing left to build: the cut leaves no notes.');
     const used = new Set(offInst);                      // instruments to list, unticked ones included
@@ -1078,7 +945,6 @@ function rebuild() {
       `Busiest beat: ${steps.get(busiest).size} notes at ${(busiest / hz).toFixed(2)} s`,
       build.track ? `Minecart track: ${build.track.L} blocks each way, ${build.track.lanes} lane${build.track.lanes > 1 ? 's' : ''} (${build.track.even} on even ticks, ${build.track.odd} on odd ticks) on ${build.track.levels} level${build.track.levels > 1 ? 's' : ''}, up to ${build.track.far} blocks from the rail.`
         : twoSnakes ? 'Two snakes (20 Hz): the button starts both.' : 'One snake.'];
-    if (msgs.mic) lines.push(`Microphone recording: one instrument${octaves ? `, the whole tune moved ${Math.abs(octaves)} octave${Math.abs(octaves) > 1 ? 's' : ''} ${octaves < 0 ? 'down' : 'up'} to fit it` : ''}; notes still outside its range moved by octaves.`);
     if ($('compact').checked && !isTrack) {
       const saved = build.rings.reduce((n, [k, notes]) => n + (k - 1) * notes, 0);
       lines.push(twoSnakes ? 'Reuse repeats: not used, this song needs two snakes (try 10 Hz).'
