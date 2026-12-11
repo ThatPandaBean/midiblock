@@ -1,7 +1,7 @@
 """MIDI to Minecraft note block schematic (Sponge .schem v3, Java 26.3).
 
     python midi2nb.py song.mid -o song.schem [--map overrides.txt] [--row 32] [--max-arm 7]
-                      [--transpose 0] [--hz 20] [--sustain 0.5] [--no-swap] [--mcfunction]
+                      [--transpose 0] [--hz 20] [--sustain 0.5] [--no-swap] [--mcfunction] [--litematic]
                       [--keep 4-30] [--cut 12.5-14 --cut 20-21]
     python midi2nb.py clip.mp3 [--strictness standard] [--quiet 0] [--max-at-once 9] [--save-midi]
 
@@ -1464,6 +1464,13 @@ def track_at(steps, hz, max_arm, offset):
 def _nbt(t, v):
     if t == "int":
         return struct.pack(">i", v)
+    if t == "long":
+        return struct.pack(">q", v)
+    if t == "longs":
+        return struct.pack(f">i{len(v)}q", len(v), *v)
+    if t == "list":                                   # (item type, [items]); an empty list has item type "end"
+        it, items = v
+        return bytes([NBT_IDS[it]]) + struct.pack(">i", len(items)) + b"".join(_nbt(it, x) for x in items)
     if t == "short":
         return struct.pack(">H", v)
     if t == "bytes":
@@ -1474,8 +1481,10 @@ def _nbt(t, v):
         s = v.encode()
         return struct.pack(">H", len(s)) + s
     # compound
-    ids = {"int": 3, "short": 2, "bytes": 7, "ints": 11, "str": 8, "compound": 10}
-    return b"".join(bytes([ids[ct]]) + _nbt("str", k) + _nbt(ct, cv) for k, (ct, cv) in v.items()) + b"\0"
+    return b"".join(bytes([NBT_IDS[ct]]) + _nbt("str", k) + _nbt(ct, cv) for k, (ct, cv) in v.items()) + b"\0"
+
+
+NBT_IDS = {"end": 0, "short": 2, "int": 3, "long": 4, "bytes": 7, "str": 8, "list": 9, "compound": 10, "ints": 11, "longs": 12}
 
 
 def bounds(b):
@@ -1511,6 +1520,63 @@ def write_schem(b, path):
     raw = b"\x0a" + _nbt("str", "") + _nbt("compound", {"Schematic": ("compound", schem)})
     Path(path).write_bytes(gzip.compress(raw))
     return (w, h, l), mn
+
+
+def litematic(b, name, now_ms=None):
+    """A Litematica schematic (.litematic, format version 7, the layout Litematica for 26.3 writes), gzipped:
+    one region holding the build. Blocks are numbered y, then z, then x, and packed into 64-bit longs at
+    max(2, bits for the palette) bits each, an entry spilling into the next long when it doesn't fit.
+    now_ms: the creation time written into it (default: now)."""
+    import time
+    mn, (w, h, l) = bounds(b)
+    palette, ids = ["minecraft:air"], []
+    where = {"minecraft:air": 0}
+    for y in range(h):
+        for z in range(l):
+            for x in range(w):
+                st = "minecraft:" + b.blocks.get((x + mn[0], y + mn[1], z + mn[2]), "air")
+                if st not in where:
+                    where[st] = len(palette)
+                    palette.append(st)
+                ids.append(where[st])
+    bits = max(2, (len(palette) - 1).bit_length())
+    longs = [0] * -(-len(ids) * bits // 64)
+    for i, v in enumerate(ids):
+        start = i * bits
+        a, off = start >> 6, start & 63
+        longs[a] |= (v << off) & 0xFFFFFFFFFFFFFFFF
+        if off + bits > 64:
+            longs[a + 1] |= v >> (64 - off)
+    longs = [v - (1 << 64) if v >= 1 << 63 else v for v in longs]      # NBT longs are signed
+
+    def state(st):                                    # "minecraft:repeater[delay=1,...]" -> {Name, Properties}
+        nm, _, props = st.partition("[")
+        tag = {"Name": ("str", nm)}
+        if props:
+            tag["Properties"] = ("compound", {k: ("str", val) for k, val in (kv.split("=") for kv in props.rstrip("]").split(","))})
+        return tag
+    xyz = lambda x, y, z: ("compound", {"x": ("int", x), "y": ("int", y), "z": ("int", z)})
+    t = int(time.time() * 1000) if now_ms is None else now_ms
+    region = {
+        "Position": xyz(0, 0, 0), "Size": xyz(w, h, l),
+        "BlockStatePalette": ("list", ("compound", [state(st) for st in palette])),
+        "BlockStates": ("longs", longs),
+        "TileEntities": ("list", ("end", [])), "Entities": ("list", ("end", [])),
+        "PendingBlockTicks": ("list", ("end", [])), "PendingFluidTicks": ("list", ("end", [])),
+    }
+    root = {
+        "MinecraftDataVersion": ("int", DATA["data_version"]), "Version": ("int", 7), "SubVersion": ("int", 1),
+        "Metadata": ("compound", {
+            "Name": ("str", name), "Author": ("str", "MidiBlock"), "Description": ("str", ""),
+            "RegionCount": ("int", 1), "TotalVolume": ("int", w * h * l), "TotalBlocks": ("int", len(b.blocks)),
+            "TimeCreated": ("long", t), "TimeModified": ("long", t), "EnclosingSize": xyz(w, h, l)}),
+        "Regions": ("compound", {name: ("compound", region)}),
+    }
+    return b"\x0a" + _nbt("str", "") + _nbt("compound", root)
+
+
+def write_litematic(b, path, name, now_ms=None):
+    Path(path).write_bytes(gzip.compress(litematic(b, name, now_ms)))
 
 
 def mcfunction(b):
@@ -1569,6 +1635,7 @@ def main(argv=None):
     p.add_argument("--sustain", type=float, default=0.5, help="replay held wind/brass/synth notes every N seconds (0 = off)")
     p.add_argument("--no-swap", action="store_true", help="move out-of-range notes by octaves instead of swapping instrument")
     p.add_argument("--mcfunction", action="store_true", help="also write setblock commands (.mcfunction)")
+    p.add_argument("--litematic", action="store_true", help="also write a Litematica schematic (.litematic)")
     p.add_argument("--loop", action="store_true", help="snake: add a lever beside the button that repeats the song")
     p.add_argument("--strictness", choices=list(STRICTNESS), default="standard", help="audio: how sure a note must be")
     p.add_argument("--quiet", type=int, default=0, help="audio: leave out notes quieter than this (0-127)")
@@ -1631,6 +1698,8 @@ def main(argv=None):
     size, _ = write_schem(b, out)
     if a.mcfunction:
         Path(out).with_suffix(".mcfunction").write_text(mcfunction(b))
+    if a.litematic:
+        write_litematic(b, Path(out).with_suffix(".litematic"), Path(out).stem)
     busiest = max(steps, key=lambda t: len(steps[t]))
     for k, v in rep.items():
         print(f"{k}: {v}")
@@ -1639,7 +1708,8 @@ def main(argv=None):
     print("materials: " + ", ".join(f"{k} {stacks(v)}" for k, v in materials(b).items()))
     if max(size[0], size[2]) > 256:
         print("warning: over 256 blocks on a side; it may be slow to paste")
-    print(f"wrote {out}" + (f" and {Path(out).with_suffix('.mcfunction')}" if a.mcfunction else ""))
+    extra = [str(Path(out).with_suffix(e)) for e, on in ((".mcfunction", a.mcfunction), (".litematic", a.litematic)) if on]
+    print(f"wrote {out}" + "".join(f" and {e}" for e in extra))
 
 
 if __name__ == "__main__":

@@ -1217,10 +1217,62 @@ function nbt(build) {
   return { bytes: new Uint8Array(out), size: [w, h, l], min: mn };
 }
 
+// ---------- Litematica schematic (uncompressed NBT; gzip it to save), same as ../midi2nb.py litematic ----------
+// Format version 7, as Litematica for 26.3 writes it: one region; blocks numbered y, then z, then x, packed into
+// 64-bit longs at max(2, bits for the palette) bits each, an entry spilling into the next long when it doesn't fit.
+function litematic(build, name, nowMs = Date.now()) {
+  const [mn, [w, h, l]] = bounds(build);
+  const palette = ['minecraft:air'], where = new Map([['minecraft:air', 0]]), ids = [];
+  for (let y = 0; y < h; y++) for (let z = 0; z < l; z++) for (let x = 0; x < w; x++) {
+    const st = 'minecraft:' + (build.blocks.get((x + mn[0]) + ',' + (y + mn[1]) + ',' + (z + mn[2])) || 'air');
+    if (!where.has(st)) { where.set(st, palette.length); palette.push(st); }
+    ids.push(where.get(st));
+  }
+  const bits = Math.max(2, (palette.length - 1).toString(2).length), B = BigInt(bits);
+  const longs = new Array(Math.ceil(ids.length * bits / 64)).fill(0n);
+  ids.forEach((v, i) => {
+    const start = BigInt(i) * B, a = Number(start >> 6n), off = start & 63n, bv = BigInt(v);
+    longs[a] |= BigInt.asUintN(64, bv << off);
+    if (off + B > 64n) longs[a + 1] |= bv >> (64n - off);
+  });
+  const out = [], enc = new TextEncoder();
+  const u8 = v => out.push(v & 255), u16 = v => out.push((v >> 8) & 255, v & 255);
+  const i32 = v => out.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255);
+  const i64 = v => { for (let k = 56n; k >= 0n; k -= 8n) out.push(Number((BigInt.asUintN(64, v) >> k) & 255n)); };
+  const str = s => { const b = enc.encode(s); u16(b.length); for (const c of b) out.push(c); };
+  const tag = (type, nm) => { u8(type); str(nm); };
+  const xyz = (nm, x, y, z) => { tag(10, nm); tag(3, 'x'); i32(x); tag(3, 'y'); i32(y); tag(3, 'z'); i32(z); u8(0); };
+  const emptyList = nm => { tag(9, nm); u8(0); i32(0); };
+  u8(10); str('');
+  tag(3, 'MinecraftDataVersion'); i32(DATA.data_version);
+  tag(3, 'Version'); i32(7);
+  tag(3, 'SubVersion'); i32(1);
+  tag(10, 'Metadata');
+  tag(8, 'Name'); str(name); tag(8, 'Author'); str('MidiBlock'); tag(8, 'Description'); str('');
+  tag(3, 'RegionCount'); i32(1); tag(3, 'TotalVolume'); i32(w * h * l); tag(3, 'TotalBlocks'); i32(build.blocks.size);
+  tag(4, 'TimeCreated'); i64(BigInt(nowMs)); tag(4, 'TimeModified'); i64(BigInt(nowMs));
+  xyz('EnclosingSize', w, h, l);
+  u8(0);
+  tag(10, 'Regions'); tag(10, name);
+  xyz('Position', 0, 0, 0); xyz('Size', w, h, l);
+  tag(9, 'BlockStatePalette'); u8(10); i32(palette.length);
+  for (const st of palette) {                         // "minecraft:repeater[delay=1,...]" -> {Name, Properties}
+    const [nm, props] = st.split('[');
+    tag(8, 'Name'); str(nm);
+    if (props) { tag(10, 'Properties'); for (const kv of props.replace(/\]$/, '').split(',')) { const [k, v] = kv.split('='); tag(8, k); str(v); } u8(0); }
+    u8(0);
+  }
+  tag(12, 'BlockStates'); i32(longs.length); for (const v of longs) i64(v);
+  emptyList('TileEntities'); emptyList('Entities'); emptyList('PendingBlockTicks'); emptyList('PendingFluidTicks');
+  u8(0); u8(0);                                      // the region, Regions
+  u8(0);                                             // the root
+  return new Uint8Array(out);
+}
+
 async function gzip(bytes) {
   const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-g.MidiBlock = { setBlocks, blocks, buildTrack, cartPos, TRACK_OFFSET, cutter, DATA, INSTR, INSTR_ORDER, parseMidi, parseNbs, parseMusicXml, readNotes, budget, layout, buildSong, nbt, gzip, mcfunction, materials, fit, placePitch, autoInstrument, pyRound };
+g.MidiBlock = { setBlocks, blocks, buildTrack, cartPos, TRACK_OFFSET, cutter, DATA, INSTR, INSTR_ORDER, parseMidi, parseNbs, parseMusicXml, readNotes, budget, layout, buildSong, nbt, litematic, gzip, mcfunction, materials, fit, placePitch, autoInstrument, pyRound };
 })(globalThis);

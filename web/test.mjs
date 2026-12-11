@@ -52,7 +52,7 @@ for name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, blk, loop, le
         f = os.path.join(tmp, 'o.schem'); m.write_schem(b, f)
         key = lambda d: {f'{x},{y},{z}': v for (x, y, z), v in d.items()}
         out.append({'rep': dict(rep), 'blocks': key(b.blocks), 'fire': key(b.fire), 'gt': key(b.note_gt),
-                    'mcf': m.mcfunction(b), 'mat': list(m.materials(b).items()), 'period': getattr(b, 'loop_period', None),
+                    'mcf': m.mcfunction(b), 'mat': list(m.materials(b).items()), 'period': getattr(b, 'loop_period', None), 'lm': base64.b64encode(m.litematic(b, 'test', 1700000000000)).decode(),
                     'nbt': base64.b64encode(gzip.decompress(open(f, 'rb').read())).decode()})
     except SystemExit as e:
         out.append({'error': str(e)})
@@ -141,7 +141,7 @@ for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, b
       b = M.buildSong(steps, hz, row, arm, loop);
     }
     mine = { rep, blocks: Object.fromEntries(b.blocks), fire: Object.fromEntries(b.fire), gt: Object.fromEntries(b.noteGt),
-      mcf: M.mcfunction(b), mat: [...M.materials(b)], period: b.loopPeriod ?? null, nbt: Buffer.from(M.nbt(b).bytes).toString('base64') };
+      mcf: M.mcfunction(b), mat: [...M.materials(b)], period: b.loopPeriod ?? null, lm: Buffer.from(M.litematic(b, 'test', 1700000000000)).toString('base64'), nbt: Buffer.from(M.nbt(b).bytes).toString('base64') };
   } catch (e) {
     mine = { error: e.message };
   }
@@ -158,6 +158,7 @@ for (const [i, [name, rules, tr, row, arm, hz, sus, swap, keep, cuts, dd, lay, b
   assert.deepEqual(mine.mat, r.mat, `case ${i}: materials differ`);
   assert.equal(mine.nbt, r.nbt, `case ${i}: schematic bytes differ`);
   assert.equal(mine.period, r.period, `case ${i}: loop period differs`);
+  assert.equal(mine.lm, r.lm, `case ${i}: .litematic bytes differ`);
   const snakes = Object.values(mine.blocks).some(s => s.startsWith('sticky_piston')) ? 2 : 1;
   console.log(`case ${i} ${name} ${hz} Hz: identical (${Object.keys(mine.blocks).length} blocks, ${Object.keys(mine.fire).length} note blocks, ${snakes} snake(s), report ${JSON.stringify(r.rep)})`);
 }

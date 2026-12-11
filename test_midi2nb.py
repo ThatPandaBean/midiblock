@@ -360,6 +360,28 @@ if __name__ == "__main__":
             pitched = {i for v in st.values() for i, n in v if m.INSTR[i]["low"] is not None}
             assert pitched <= allowed and sounds(st) == sounds(ref), (level, pitched - allowed)
         print("ok levels: beginner and intermediate play every pitch of advanced at the same moments")
+        # .litematic: unpack the packed block ids again and compare with the build, block by block
+        import struct
+        steps, rep = m.read_notes(mid, {}, hz=20, sustain=0.5)
+        b = m.build_track(steps, 20, 4)
+        raw = m.litematic(b, "t", 1)
+        mn, (w, h, l) = m.bounds(b)
+        i = raw.index(b"BlockStates") + len(b"BlockStates")
+        (n,) = struct.unpack_from(">i", raw, i)
+        longs = [v & 0xFFFFFFFFFFFFFFFF for v in struct.unpack_from(f">{n}q", raw, i + 4)]
+        pal = ["minecraft:air"] + [p for p in dict.fromkeys("minecraft:" + b.blocks.get((x + mn[0], y + mn[1], z + mn[2]), "air")
+                                                             for y in range(h) for z in range(l) for x in range(w)) if p != "minecraft:air"]
+        bits = max(2, (len(pal) - 1).bit_length())
+        assert n == -(-w * h * l * bits // 64), (n, w * h * l, bits)
+        big = sum(v << (64 * k) for k, v in enumerate(longs))
+        k = 0
+        for y in range(h):
+            for z in range(l):
+                for x in range(w):
+                    got = pal[(big >> (k * bits)) & ((1 << bits) - 1)]
+                    assert got == "minecraft:" + b.blocks.get((x + mn[0], y + mn[1], z + mn[2]), "air"), (x, y, z, got)
+                    k += 1
+        print(f"ok .litematic: {w * h * l} blocks at {bits} bits in {n} longs unpack to the build")
         # track layout: exact timing, and every note sits next to where the cart is when it plays
         for hz in (10, 20):
             steps, rep = m.read_notes(mid, {}, hz=hz, sustain=0.5)

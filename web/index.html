@@ -125,7 +125,7 @@
   <div class="row"><button id="choose">Choose MIDI</button><button id="example">Example song</button></div>
   <button id="detect">Detect from audio or video</button>
   <input id="mediafile" type="file" accept="audio/*,video/*" hidden>
-  <small>Makes a Sponge .schem for Minecraft Java 26.3. Paste it with WorldEdit or Litematica. Detection runs on your device and works best on one instrument; songs with drums and singing come out messy.</small>
+  <small>Makes a Sponge .schem or a Litematica .litematic for Minecraft Java 26.3. Paste it with WorldEdit or Litematica. Detection runs on your device and works best on one instrument; songs with drums and singing come out messy.</small>
 
   <details class="group" open><summary>Build</summary><div class="body">
     <label>Layout <select id="layout"><option value="track">Minecart track</option><option value="snake">Snake (button only)</option></select></label>
@@ -189,6 +189,7 @@
   <div class="row"><button id="play" disabled>Play preview</button><button id="reset">Reset view</button></div>
   <label>Name <input id="savename" type="text" spellcheck="false" placeholder="song" aria-label="File name for the saved schematic"></label>
   <button id="save" disabled>Save schematic (.schem)</button>
+  <button id="savelm" disabled>Save Litematica (.litematic)</button>
   <button id="savefn" disabled>Save commands (.mcfunction)</button>
   <div id="report"></div>
   <details class="group" id="g-mat"><summary>Materials</summary><div class="body">
@@ -198,7 +199,7 @@
   <section id="faq">
     <h2>Questions</h2>
     <details><summary>How do I use the file?</summary>
-      <p>WorldEdit: put it in the WorldEdit schematics folder, then <code>//schem load name</code> and <code>//paste</code>. Litematica: put it in the schematics folder and load it. Then press the button on the white start block.</p></details>
+      <p>WorldEdit: put it in the WorldEdit schematics folder, then <code>//schem load name</code> and <code>//paste</code>. Litematica: put the .litematic (or the .schem) in the schematics folder and load it. Then press the button on the white start block.</p></details>
     <details><summary>How do I ride the minecart track?</summary>
       <p>Put a minecart on the rail next to the white button block, get in, and press the button. The song starts and the cart rolls out at full speed beside the notes that are playing, turns at the end and comes back to the start. Don't press W while riding: it pushes the cart and it gets ahead of the music.</p></details>
     <details><summary>How is the build laid out?</summary>
@@ -807,12 +808,12 @@ function rebuild() {
     const stacks = n => n >= 64 ? `${Math.floor(n / 64)} × 64${n % 64 ? ' + ' + (n % 64) : ''}` : String(n);
     $('materials').innerHTML = '<table>' + [...M.materials(build)].map(([id, n]) =>
       `<tr><td>${id === 'redstone_wire' ? 'redstone dust' : id.replace(/_/g, ' ')}</td><td>${n}</td><td>${stacks(n)}</td></tr>`).join('') + '</table>';
-    $('save').disabled = $('savefn').disabled = $('play').disabled = false;
+    $('save').disabled = $('savelm').disabled = $('savefn').disabled = $('play').disabled = false;
     drop.hidden = true;
     status(`${fileName}: ready.`);
   } catch (e) {
     result = null;
-    $('save').disabled = $('savefn').disabled = $('play').disabled = true;
+    $('save').disabled = $('savelm').disabled = $('savefn').disabled = $('play').disabled = true;
     $('report').textContent = '';
     $('materials').innerHTML = '<small>Nothing to count.</small>';
     status('Could not build it: ' + e.message, true);
@@ -833,6 +834,9 @@ function download(blob, name) {
 const saveName = () => $('savename').value.trim().replace(/\.(schem|mcfunction)$/i, '').replace(/[\\/:*?"<>|]+/g, '_') || fileName;
 $('save').onclick = async () => {
   if (result) download(new Blob([await M.gzip(result.nbt.bytes)], { type: 'application/octet-stream' }), saveName() + '.schem');
+};
+$('savelm').onclick = async () => {
+  if (result) download(new Blob([await M.gzip(M.litematic(result.build, saveName()))], { type: 'application/octet-stream' }), saveName() + '.litematic');
 };
 $('savefn').onclick = () => {
   const name = saveName().toLowerCase().replace(/[^a-z0-9_.-]+/g, '_') || 'song';   // function names must be lowercase

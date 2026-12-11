@@ -36,6 +36,7 @@ Turn a MIDI file, an audio file or a video into a Minecraft Java 26.3 note block
 
 **Save**
 - A Sponge `.schem` (v3) for WorldEdit and Litematica.
+- A `.litematic` in Litematica's own format (version 7, as Litematica for 26.3 writes it).
 - A `.mcfunction` of setblock commands, for servers without mods.
 
 ## Riding the track
@@ -54,7 +55,7 @@ The same generator as a command line tool, with the same output as the website f
     python midi2nb.py score.mxl
     python midi2nb.py clip.mp3 --strictness standard --save-midi
     python midi2nb.py song.mp3 --melody --in-key
-    python midi2nb.py song.mid --layout snake --keep 4-30 --cut 12-14 --mcfunction
+    python midi2nb.py song.mid --layout snake --keep 4-30 --cut 12-14 --mcfunction --litematic
     python midi2nb.py song.mid --floor-block cobblestone --beat-block quartz_block --arm-block blue_concrete
     python midi2nb.py song.mid --layout snake --loop --floor-block glass --instrument-block bass=spruce_planks
 
