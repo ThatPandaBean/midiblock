@@ -96,11 +96,22 @@
   input[type=range]::-moz-range-progress { height: 6px; border-radius: 3px; background: #e6739f }
   input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 2px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%23583224'/%3E%3Crect x='1' y='1' width='6' height='6' fill='%237a4a33'/%3E%3Crect x='2' y='2' width='4' height='4' fill='%232b1a12'/%3E%3Crect x='3' y='3' width='2' height='2' fill='%23e6739f'/%3E%3C/svg%3E") center / 100% 100%; image-rendering: pixelated; box-shadow: 0 1px 3px #0008 }
   input[type=range]:focus-visible { outline: 2px solid #e6739f; outline-offset: 2px }
-  #faq { margin-top: auto; border: 1px solid #333; border-radius: 8px; padding: 10px; color: #bbb; font-size: 12px }
-  #faq h2 { margin: 0 0 4px; font-size: 13px; color: #eee }
-  #faq summary { cursor: pointer; padding: 4px 0; color: #ddd }
-  #faq p { margin: 2px 0 8px }
+  #faq { margin-top: auto; border: 1px solid #333; border-radius: 8px; padding: 12px 14px; color: #c4c4cc; font-size: 13px; line-height: 1.55 }
+  #faq h2 { margin: 0 0 6px; font-size: 15px; color: #eee }
+  #faq h3 { margin: 14px 0 2px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #e6739f }
+  #faq details { border-top: 1px solid #2a2a31 }
+  #faq h3 + details { border-top: 0 }
+  #faq summary { cursor: pointer; padding: 7px 0; color: #eee; list-style: none; display: flex; gap: 8px; align-items: baseline }
+  #faq summary::-webkit-details-marker { display: none }
+  #faq summary::before { content: '›'; color: #888; font-weight: 700; transition: transform .15s; display: inline-block; width: 8px }
+  #faq details[open] > summary::before { transform: rotate(90deg); color: #e6739f }
+  #faq summary:hover { color: #fff }
+  #faq details > :not(summary) { margin: 0 0 10px 16px }
+  #faq p + p, #faq p + ol, #faq p + ul, #faq ol + p, #faq ul + p { margin-top: 6px }
+  #faq ol, #faq ul { padding-left: 18px }
+  #faq li { margin: 2px 0 }
   #faq code { color: #f4a6c3 }
+  #faq a { color: #f4a6c3 }
   #github { color: #e6739f; font-size: 12px; text-align: center }
   @media (max-width: 700px) { body { flex-direction: column } aside { width: auto; max-height: 45% } }
 </style>
@@ -112,7 +123,7 @@
   <canvas id="strip" hidden aria-label="Song timeline: drag the pink handles to set what to keep, drag across it to cut a section out, click a cut to remove it"></canvas>
   <label id="drop" tabindex="0">
     <strong>Drop a MIDI file here</strong>
-    <span>or click to choose one. Audio, video, Note Block Studio (.nbs), and sheet music (MusicXML: .musicxml, .mxl) work too.</span>
+    <span>or click to choose one. Audio, video, Note Block Studio (.nbs) and sheet music (MusicXML: .musicxml, .mxl) work too.</span>
     <small>Your file stays on your device.</small>
     <input id="file" type="file" accept=".mid,.midi,.nbs,.musicxml,.xml,.mxl,audio/midi,audio/x-midi" hidden>
   </label>
@@ -198,32 +209,66 @@
 
   <section id="faq">
     <h2>Questions</h2>
-    <details><summary>How do I use the file?</summary>
-      <p>WorldEdit: put it in the WorldEdit schematics folder, then <code>//schem load name</code> and <code>//paste</code>. Litematica: put the .litematic (or the .schem) in the schematics folder and load it. Then press the button on the white start block.</p></details>
-    <details><summary>How do I ride the minecart track?</summary>
-      <p>Put a minecart on the rail next to the white button block, get in, and press the button. The song starts and the cart rolls out at full speed beside the notes that are playing, turns at the end and comes back to the start. Don't press W while riding: it pushes the cart and it gets ahead of the music.</p></details>
-    <details><summary>How is the build laid out?</summary>
-      <p>Minecart track: straight lanes of repeaters run beside the rail, out on one side and back on the other, and every beat sits where the cart will be when it plays. Fast parts are dealt out to more lanes, stacked upward in levels of two like shelves, so every lane stays close to the rail. Snake: a flat snake of repeaters, its rows packed 3 blocks apart. Each beat is a white block. Chords hang off it as an arm of redstone dust to one side, with note blocks on both sides of the arm one level down, each on its instrument block. At 20 Hz, a second snake plays the notes that fall between repeater ticks. A small piston, log and leaves gadget next to the start block starts it 11 game ticks after the button.</p></details>
+
+    <h3>Getting it into Minecraft</h3>
+    <details><summary>How do I put the build in my world?</summary>
+      <ul>
+        <li><b>Litematica:</b> put the .litematic (or the .schem) in your schematics folder, then load it from Litematica's menu.</li>
+        <li><b>WorldEdit:</b> put the .schem in WorldEdit's schematics folder, then run <code>//schem load name</code> and <code>//paste</code>.</li>
+        <li><b>No mods:</b> use the .mcfunction file (see "Where does the .mcfunction go?").</li>
+      </ul></details>
+    <details><summary>How do I start the song?</summary>
+      <p><b>Snake:</b> press the button on the white start block.</p>
+      <p><b>Minecart track:</b> put a minecart on the rail next to the white start block, get in, and press the button. The cart rolls out at full speed beside the notes as they play, turns at the end and comes back.</p>
+      <p>Don't press W while riding: it pushes the cart ahead of the music.</p></details>
     <details><summary>Why does part of it stall or fall behind?</summary>
-      <p>Minecraft only runs redstone within the server's simulation distance of a player (often 6 to 10 chunks, about 100 to 160 blocks). If you walk away from a part that is still playing, or a big snake reaches beyond that distance, that part pauses and everything after it comes in late. Stay near the middle of the build, or keep it all loaded with <code>/forceload add x1 z1 x2 z2</code> using two opposite corners of the build (up to 256 chunks, about 256 by 256 blocks, per command; needs operator rights; <code>/forceload remove all</code> undoes it). The .mcfunction file has the command ready at the top.</p></details>
-    <details><summary>Can it read sheet music?</summary>
-      <p>Not from a picture: MidiBlock reads sheet music as MusicXML. Turn the sheet into a MusicXML file with a free app such as <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a> (reads printed sheets and PDFs on your computer), or download the song as MusicXML from <a href="https://musescore.com" target="_blank" rel="noopener">MuseScore</a>, then drop the .musicxml or .mxl file here.</p></details>
+      <p>Minecraft only runs redstone near players, within the server's simulation distance (often about 100 to 160 blocks). If you walk away from a part that is still playing, or a big build reaches past that distance, that part pauses and everything after it comes in late.</p>
+      <ul>
+        <li>Stay near the middle of the build, or</li>
+        <li>keep it all loaded with <code>/forceload add x1 z1 x2 z2</code>, using two opposite corners of the build. It needs operator rights and covers up to 256 chunks (about 256 by 256 blocks) per command; <code>/forceload remove all</code> undoes it. The .mcfunction file has this command ready at the top.</li>
+      </ul></details>
     <details><summary>Where does the .mcfunction go?</summary>
-      <p>Put it in a datapack (<code>data/&lt;name&gt;/function/</code>), run <code>/reload</code>, stand where the build's lowest corner should go, and run <code>/function &lt;name&gt;:&lt;file&gt;</code>. It needs no mods.</p></details>
+      <ol>
+        <li>Put it in a datapack, in <code>data/&lt;name&gt;/function/</code>.</li>
+        <li>Run <code>/reload</code>.</li>
+        <li>Stand where the build's lowest corner should go.</li>
+        <li>Run <code>/function &lt;name&gt;:&lt;file&gt;</code>.</li>
+      </ol>
+      <p>It needs no mods.</p></details>
+
+    <h3>Notes and sound</h3>
+    <details><summary>Why did some notes move to another instrument or octave?</summary>
+      <p>Each note block instrument only covers two octaves. A note outside that range first moves to a related instrument that covers it (low piano to guitar or bass, for example). Only if none does is it moved by whole octaves.</p>
+      <p>If it sounds wrong, pick a different instrument or use Transpose.</p></details>
     <details><summary>Why do fast notes merge?</summary>
-      <p>Notes are rounded to the nearest 0.05 s (20 Hz) or 0.1 s (10 Hz). The same note twice in one beat is kept once. If a beat has more notes than its arms can hold, the quietest are dropped and the report says how many.</p></details>
-    <details><summary>Why did some notes move an octave?</summary>
-      <p>Each note block instrument covers two octaves. A note outside that range first moves to a related instrument that covers it (low piano to guitar or bass, for example). Only if none does is it moved by whole octaves. Pick a different instrument or use Transpose if it sounds wrong.</p></details>
+      <p>Notes are rounded to the nearest 0.05 s (20 Hz) or 0.1 s (10 Hz), and the same note twice in one beat is kept once. If a beat has more notes than its arms can hold, the quietest are dropped, and the report says how many.</p></details>
     <details><summary>Does the preview sound like Minecraft?</summary>
       <p>No. It uses simple browser tones so you can check timing and pitch. The game's own sounds can't be copied onto a website.</p></details>
-    <details><summary>Is my file uploaded?</summary>
-      <p>No. Everything runs in this page on your device. Detecting notes from audio downloads Spotify's Basic Pitch model and TensorFlow.js from jsDelivr the first time; your audio is not sent anywhere. The block pictures load from the Minecraft Wiki, which can see normal connection details such as your IP address.</p></details>
-    <details><summary>How good is note detection?</summary>
-      <p>It uses Basic Pitch (Apache 2.0 license), which guesses the notes in a recording. It does well on one clear instrument or voice and badly on full mixes, and it can't tell instruments apart, so everything becomes one piano part. Check the result with the preview and untick or change what sounds wrong.</p></details>
     <details><summary>Why is piano called harp?</summary>
-      <p>The note block's piano sound is named "harp" inside Minecraft. It plays on dirt or any block that isn't another instrument's.</p></details>
+      <p>That's its name inside Minecraft: the note block's piano sound is "harp". It plays on dirt, or any block that isn't another instrument's.</p></details>
+
+    <h3>Songs and files</h3>
+    <details><summary>Can it read sheet music?</summary>
+      <p>Yes, as MusicXML (.musicxml or .mxl), but not from a picture. To get MusicXML:</p>
+      <ul>
+        <li>download the song as MusicXML from <a href="https://musescore.com" target="_blank" rel="noopener">MuseScore</a>, or</li>
+        <li>turn a printed sheet or PDF into MusicXML with <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a>, a free app for your computer.</li>
+      </ul>
+      <p>Then drop the file here.</p></details>
+    <details><summary>How good is note detection from audio?</summary>
+      <p>It uses Basic Pitch (Apache 2.0 license), which guesses the notes in a recording. It does well on one clear instrument or voice and badly on full mixes. It can't tell instruments apart, so everything becomes one piano part.</p>
+      <p>Check the result with the preview, and untick or change what sounds wrong.</p></details>
+    <details><summary>Is my file uploaded?</summary>
+      <p>No. Everything runs in this page, on your device.</p>
+      <p>Detecting notes from audio downloads Spotify's Basic Pitch model and TensorFlow.js from jsDelivr the first time; your audio is not sent anywhere. The block pictures load from the Minecraft Wiki, which can see normal connection details such as your IP address.</p></details>
+
+    <h3>How it works</h3>
+    <details><summary>How is the build laid out?</summary>
+      <p><b>Minecart track:</b> straight lanes of repeaters run beside the rail, out on one side and back on the other, and every beat sits where the cart will be when it plays. Fast parts are spread over more lanes, stacked upward in levels of two like shelves, so every lane stays close to the rail.</p>
+      <p><b>Snake:</b> a flat snake of repeaters, its rows packed 3 blocks apart. Each beat is a white block. Chords hang off it as an arm of redstone dust to one side, with note blocks on both sides of the arm one level down, each on its instrument block. At 20 Hz, a second snake plays the notes that fall between repeater ticks; a small piston, log and leaves gadget next to the start block starts it 11 game ticks after the button.</p></details>
     <details><summary>Has it been tested?</summary>
-      <p>The Python version's builds, at 10 Hz and at 20 Hz, were placed in a real 26.3 server with the .mcfunction export. Every note block fired once, on its expected game tick, with the expected instrument, and letting go of the button did not restart anything. This page is checked to produce exactly the same files as the Python version. Pasting with WorldEdit and Litematica has not been tested yet.</p></details>
+      <p>Builds from the Python version, at 10 Hz and 20 Hz, were placed in a real 26.3 server with the .mcfunction export. Every note block fired once, on its expected game tick, with the expected instrument, and letting go of the button did not restart anything.</p>
+      <p>This page is checked to make exactly the same files as the Python version. Loading the .schem and .litematic files in Litematica has been checked in-game; pasting with WorldEdit has not been tested yet.</p></details>
   </section>
   <a id="github" href="https://github.com/ThatPandaBean/midiblock" target="_blank" rel="noopener">View MidiBlock on GitHub</a>
   </div>
