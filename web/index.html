@@ -140,9 +140,8 @@
     <code>q1</code> eighth, <code>s1</code> sixteenth, <code>1.</code> dotted, <code>1 -</code> held a beat longer, <code>1 ~ 1</code> tied.
     Digits together are a chord: <code>135</code>. <code>NextPart</code> starts another part (like the left hand); <code>instrument=flute</code> names its note block instrument.
     Lyrics lines (<code>L:</code>, <code>H:</code>) and <code>title=</code> are fine to leave in. Your text is kept in this browser.</small>
-  <small>Have the sheet as a picture or PDF? <b>Read a picture or PDF</b> fills the box with a draft from printed numbered notation, read on your device. Clean, computer-made sheets read best; dense, small or watermarked scans need a lot of fixing, so check every bar before you build. For staff notation (five lines), use a free app such as <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a> or <a href="https://musescore.org" target="_blank" rel="noopener">MuseScore</a> to make a MusicXML file and drop that into MidiBlock instead.</small>
+  <small>Have the sheet as a picture or PDF? <b>Read numbered notation sheet</b> (in the sidebar) fills this box with a draft from printed numbered notation, read on your device. Clean, computer-made sheets read best; dense, small or watermarked scans need a lot of fixing, so check every bar before you build. For staff notation (five lines), use a free app such as <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a> or <a href="https://musescore.org" target="_blank" rel="noopener">MuseScore</a> to make a MusicXML file and drop that into MidiBlock instead.</small>
   <div id="typeerr" role="alert"></div>
-  <div class="row"><button id="typeread">Read a picture or PDF</button><input id="typepic" type="file" accept="image/*,.pdf,application/pdf" hidden></div>
   <div class="row"><button id="typeexample">Example</button><button id="typeclose">Close</button><button id="typebuild">Build</button></div>
 </dialog>
 <aside>
@@ -151,6 +150,8 @@
   <div class="row"><button id="choose">Choose MIDI</button><button id="example">Example song</button></div>
   <button id="detect">Detect from audio or video</button>
   <button id="type">Type numbered notation</button>
+  <button id="typeread" title="Reads a picture or PDF of printed numbered notation (简谱) into a draft you check in the typing box">Read numbered notation sheet</button>
+  <input id="typepic" type="file" accept="image/*,.pdf,application/pdf" hidden>
   <input id="mediafile" type="file" accept="audio/*,video/*" hidden>
   <div class="row"><button id="record">Record from microphone</button><button id="saverec" hidden>Save recording</button></div>
   <small>Makes a Sponge .schem for Minecraft Java 26.3. Paste it with WorldEdit or Litematica. Detection runs on your device and works best on one instrument; songs with drums and singing come out messy. A recording becomes one instrument (piano unless you change it under Instruments); notes outside its range move by octaves.</small>
@@ -243,7 +244,7 @@
     <details><summary>Why does part of it stall or fall behind?</summary>
       <p>Minecraft only runs redstone within the server's simulation distance of a player (often 6 to 10 chunks, about 100 to 160 blocks). If you walk away from a part that is still playing, or a big snake reaches beyond that distance, that part pauses and everything after it comes in late. Stay near the middle of the build, or keep it all loaded with <code>/forceload add x1 z1 x2 z2</code> using two opposite corners of the build (up to 256 chunks, about 256 by 256 blocks, per command; needs operator rights; <code>/forceload remove all</code> undoes it). The .mcfunction file has the command ready at the top.</p></details>
     <details><summary>Can it read sheet music?</summary>
-      <p>Numbered notation (简谱): in Type numbered notation, <b>Read a picture or PDF</b> turns a picture or PDF of a printed sheet into a draft you check and fix, all on your device. Clean, computer-made sheets read almost perfectly; small, dense or watermarked scans come out rough. Staff notation (five lines): MidiBlock can't read pictures of it. Turn the sheet into a MusicXML file with a free app such as <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a> (reads printed sheets and PDFs on your computer), or download the song as MusicXML from <a href="https://musescore.com" target="_blank" rel="noopener">MuseScore</a>, then drop the .musicxml or .mxl file here.</p></details>
+      <p>Numbered notation (简谱): <b>Read numbered notation sheet</b> turns a picture or PDF of a printed sheet into a draft you check and fix, all on your device. Clean, computer-made sheets read almost perfectly; small, dense or watermarked scans come out rough. Staff notation (five lines): MidiBlock can't read pictures of it. Turn the sheet into a MusicXML file with a free app such as <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noopener">Audiveris</a> (reads printed sheets and PDFs on your computer), or download the song as MusicXML from <a href="https://musescore.com" target="_blank" rel="noopener">MuseScore</a>, then drop the .musicxml or .mxl file here.</p></details>
     <details><summary>Where does the .mcfunction go?</summary>
       <p>Put it in a datapack (<code>data/&lt;name&gt;/function/</code>), run <code>/reload</code>, stand where the build's lowest corner should go, and run <code>/function &lt;name&gt;:&lt;file&gt;</code>. It needs no mods.</p></details>
     <details><summary>Why do fast notes merge?</summary>
@@ -663,6 +664,7 @@ $('typepic').onchange = async () => {
   $('typepic').value = '';
   if (!file) return;
   const err = $('typeerr');
+  if (!$('typebox').open) $('typebox').showModal();    // the draft opens in the typing box to check
   err.style.color = '#aaa';                            // progress and the result: grey; errors: red
   try {
     const pages = [];
