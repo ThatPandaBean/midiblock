@@ -23,8 +23,9 @@
   #drop[hidden], [hidden] { display: none !important }
   #status { position: absolute; left: 50%; transform: translateX(-50%); bottom: 8px; max-width: 90%; text-align: center; padding: 4px 12px; border-radius: 8px; background: #000c; color: #ddd; pointer-events: none }
   #status:empty { display: none }
-  #stage.cutting #map { height: calc(100% - 64px) }
-  #stage.cutting #status { bottom: 72px }
+  #stage.cutting #map { height: calc(100% - 86px) }
+  #stage.cutting #status { bottom: 94px }
+  #seek { top: auto; bottom: 64px; height: 22px; cursor: pointer; border-top: 1px solid #333 }
   #strip { top: auto; bottom: 0; height: 64px; cursor: crosshair; touch-action: none; border-top: 1px solid #333 }
   #strip:active { cursor: crosshair }
   #cuts .cut { display: flex; gap: 4px; align-items: center; font-size: 13px }
@@ -107,6 +108,7 @@
 <body>
 <main id="stage">
   <canvas id="map" aria-label="Top-down map of the note block build"></canvas>
+  <canvas id="seek" hidden aria-label="Preview position: click or drag to jump there"></canvas>
   <canvas id="strip" hidden aria-label="Song timeline: drag the pink handles to set what to keep, drag across it to cut a section out, click a cut to remove it"></canvas>
   <label id="drop" tabindex="0">
     <strong>Drop a MIDI file here</strong>
@@ -679,6 +681,7 @@ for (const id of ['row', 'arm', 'transpose', 'sustain', 'level']) {
 const muted = new Set(), offInst = new Set();          // unticked MIDI channels and note block instruments
 
 function newSong() {
+  seekGt = 0;
   $('savename').value = fileName;                       // starts as the file's name; type over it to rename
   for (const k in rules) delete rules[k];
   muted.clear(); offInst.clear();
@@ -759,6 +762,8 @@ function rebuild() {
       }
     }
     result = { build, nbt, timeline: [...byTime].sort((a, b) => a[0] - b[0]) };
+    seekGt = Math.min(seekGt, songEnd());              // the song may have got shorter (a cut)
+    drawSeek();
     const ticks = [...steps.keys()].sort((a, b) => a - b), busiest = ticks.reduce((a, t) => steps.get(t).size > steps.get(a).size ? t : a, ticks[0]);
     const twoSnakes = [...build.blocks.values()].some(s => s.startsWith('sticky_piston'));
     const lines = [`${rep.notes || 0} notes, ${build.fire.size} note blocks, ${((ticks.at(-1) - ticks[0]) / hz).toFixed(1)} s long`,
@@ -934,7 +939,7 @@ const cutMsgs = list => (cutActive() ? M.cutter(cut.a, cut.b, cut.list).apply(li
 function showCut() {
   const on = !!msgs && cut.len > 0;
   $('stage').classList.toggle('cutting', on);
-  $('strip').hidden = !on;
+  $('strip').hidden = $('seek').hidden = !on;
   $('addcut').disabled = $('resetcut').disabled = !on;
   $('keepa').value = cut.a.toFixed(1); $('keepb').value = cut.b.toFixed(1);
   $('keepa').max = $('keepb').max = cut.len.toFixed(1);
@@ -990,6 +995,51 @@ function drawStrip() {
   sctx.fillStyle = '#999'; sctx.font = '11px system-ui'; sctx.textAlign = 'left';
   sctx.fillText('0 s', 10, 12); sctx.textAlign = 'right'; sctx.fillText(cut.len.toFixed(1) + ' s', W - 10, 12);
 }
+
+// ---------- seek bar: where the preview plays from ----------
+let seekGt = 0;                                        // song game ticks
+const seek = $('seek'), kctx = seek.getContext('2d');
+const songEnd = () => (result && result.timeline.length ? result.timeline.at(-1)[0] : 0);
+const fmt = gt => { const s = gt / 20; return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`; };
+function drawSeek() {
+  if (seek.hidden) return;
+  const dpr = devicePixelRatio || 1, W = seek.clientWidth, H = seek.clientHeight;
+  if (seek.width !== Math.round(W * dpr) || seek.height !== Math.round(H * dpr)) { seek.width = Math.round(W * dpr); seek.height = Math.round(H * dpr); }
+  kctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  kctx.fillStyle = '#121214'; kctx.fillRect(0, 0, W, H);
+  const end = songEnd();
+  if (!end) return;
+  const x = 8 + Math.min(seekGt / end, 1) * (W - 16);
+  kctx.fillStyle = '#2a2a31'; kctx.fillRect(8, H / 2 - 2, W - 16, 4);
+  kctx.fillStyle = '#e6739f'; kctx.fillRect(8, H / 2 - 2, x - 8, 4);
+  kctx.fillRect(x - 2, 2, 4, H - 4);
+  kctx.fillStyle = '#ddd'; kctx.font = '11px system-ui'; kctx.textBaseline = 'middle';
+  kctx.textAlign = 'left'; kctx.fillText(fmt(seekGt), Math.min(x + 6, W - 120), H / 2);
+  kctx.textAlign = 'right'; kctx.fillText(fmt(end), W - 10, H / 2);
+}
+const seekAt = e => { const r = seek.getBoundingClientRect(); return Math.round(Math.min(Math.max((e.clientX - r.left - 8) / (r.width - 16), 0), 1) * songEnd()); };
+function showAt(gt) {                                  // light up and show the notes at gt while not playing
+  seekGt = gt;
+  if (!audio && result) {
+    let i = -1;
+    while (i + 1 < result.timeline.length && result.timeline[i + 1][0] <= gt) i++;
+    playStep = i;
+    if (i >= 0) follow(result.timeline[i][1]);
+    draw();
+  }
+  drawSeek();
+}
+let seeking = null;
+seek.addEventListener('pointerdown', e => {
+  if (!result) return;
+  seeking = { playing: !!audio };
+  if (audio) stop();
+  seek.setPointerCapture(e.pointerId);
+  showAt(seekAt(e));
+});
+seek.addEventListener('pointermove', e => { if (seeking) showAt(seekAt(e)); });
+seek.addEventListener('pointerup', () => { if (seeking && seeking.playing) play(); seeking = null; });
+addEventListener('resize', drawSeek);
 
 let sdrag = null;
 const stripTime = e => { const r = strip.getBoundingClientRect(); return Math.min(Math.max((e.clientX - r.left - 8) / (r.width - 16) * cut.len, 0), cut.len); };
@@ -1090,10 +1140,13 @@ function play() {
   master.gain.value = 0.35; master.connect(comp).connect(ac.destination);
   const noise = ac.createBuffer(1, ac.sampleRate * 0.3, ac.sampleRate), nd = noise.getChannelData(0);
   for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-  const cells = result.timeline, t0 = ac.currentTime + 0.15;
+  const cells = result.timeline;
+  if (seekGt >= cells.at(-1)[0]) seekGt = 0;            // at the end: start over
+  const t0 = ac.currentTime + 0.15 - seekGt / 20;       // start from the seek bar's position
   // make each note's sound only shortly before it plays: thousands of them connected at once are more than the
   // browser can mix live (a long song then plays silent)
-  let next = 0;
+  let next = cells.findIndex(c => c[0] >= seekGt);
+  if (next < 0) next = cells.length;
   const schedule = () => {
   for (; next < cells.length && t0 + cells[next][0] / 20 < ac.currentTime + 3; next++) {   // 3 s: timers slow to 1 s in background tabs
     const [gt, notes] = cells[next], at = t0 + gt / 20, vol = 0.25 / Math.sqrt(notes.length);
@@ -1134,8 +1187,10 @@ function play() {
   $('play').setAttribute('aria-pressed', 'true');
   const frame = () => {
     if (!audio || audio.ac !== ac) return;
-    if (ac.currentTime > end) return stop();
+    if (ac.currentTime > end) { seekGt = 0; return stop(); }
     const now = (ac.currentTime - t0) * 20;
+    seekGt = Math.max(0, now);
+    drawSeek();
     let i = -1;
     while (i + 1 < cells.length && cells[i + 1][0] <= now) i++;
     if (result.build.track) {                         // track: show the cart and keep it in view
@@ -1159,6 +1214,7 @@ function follow(notes) {
 function stop() {
   if (audio) { audio.ac.close(); audio = null; }
   playStep = -1;
+  drawSeek();
   $('play').textContent = 'Play preview';
   $('play').setAttribute('aria-pressed', 'false');
   draw();
