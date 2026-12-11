@@ -161,8 +161,8 @@
   <details class="group" id="g-cut"><summary>Cut</summary><div class="body">
     <div class="times"><span>Keep from</span><input id="keepa" type="number" min="0" step="0.1" aria-label="Keep from, seconds"><span>to</span><input id="keepb" type="number" min="0" step="0.1" aria-label="Keep to, seconds"><span>s</span></div>
     <div id="cuts"></div>
-    <div class="row"><button id="addcut" disabled>Add cut</button><button id="resetcut" disabled>Reset</button></div>
-    <small>On the strip under the map: drag the pink handles to keep a range, drag across it to cut a section out (the song closes the gap), click a cut to remove it.</small>
+    <div class="row"><button id="addcut" disabled>Add cut</button><button id="resetcut" disabled>Reset</button><button id="undocut" disabled>Undo</button><button id="redocut" disabled>Redo</button></div>
+    <small>On the strip under the map: drag the pink handles to keep a range, drag across it to cut a section out (the song closes the gap), click a cut to remove it. The white line is where the preview is. Ctrl+Z and Ctrl+Y undo and redo.</small>
   </div></details>
 
   <details class="group" id="g-detect" hidden><summary>Detection</summary><div class="body">
@@ -823,7 +823,7 @@ function rebuild() {
       if (!byTime.has(gt)) byTime.set(gt, []);
       byTime.get(gt).push([x, z, st.match(/instrument=(\w+)/)[1], +st.match(/note=(\d+)/)[1]]);
     }
-    result = { build, nbt, timeline: [...byTime].sort((a, b) => a[0] - b[0]) };
+    result = { build, nbt, timeline: [...byTime].sort((a, b) => a[0] - b[0]), t0: Math.min(...steps.keys()) / hz };   // t0: first note, seconds into the cut song
     seekGt = Math.min(seekGt, songEnd());              // the song may have got shorter (a cut)
     drawSeek();
     const ticks = [...steps.keys()].sort((a, b) => a - b), busiest = ticks.reduce((a, t) => steps.get(t).size > steps.get(a).size ? t : a, ticks[0]);
@@ -988,8 +988,33 @@ const keptLength = () => cut.b - cut.a - inside().reduce((s, [x, y]) => s + y - 
 function resetCut() {
   cut.len = msgs ? songLength(msgs) : 0;
   cut.a = 0; cut.b = cut.len; cut.list = [];
+  hist.undo = []; hist.redo = []; hist.last = snap();
   showCut();
 }
+
+// undo and redo for cuts: one snapshot per finished change
+const hist = { undo: [], redo: [], last: '' };
+const snap = () => JSON.stringify([cut.a, cut.b, cut.list]);
+function commit() {
+  const now = snap();
+  if (now !== hist.last) { hist.undo.push(hist.last); hist.redo = []; hist.last = now; }
+}
+function travel(from, to) {
+  if (!from.length) return;
+  to.push(hist.last); hist.last = from.pop();
+  [cut.a, cut.b, cut.list] = JSON.parse(hist.last);
+  changed();
+}
+$('undocut').onclick = () => travel(hist.undo, hist.redo);
+$('redocut').onclick = () => travel(hist.redo, hist.undo);
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || !cut.len || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'z' && !e.shiftKey) travel(hist.undo, hist.redo);
+  else if (k === 'y' || (k === 'z' && e.shiftKey)) travel(hist.redo, hist.undo);
+  else return;
+  e.preventDefault();
+});
 
 const isCutOut = t => M.cutter(cut.a, cut.b, cut.list).isOut(t);
 const cutMsgs = list => (cutActive() ? M.cutter(cut.a, cut.b, cut.list).apply(list) : list);
@@ -999,6 +1024,7 @@ function showCut() {
   $('stage').classList.toggle('cutting', on);
   $('strip').hidden = $('seek').hidden = !on;
   $('addcut').disabled = $('resetcut').disabled = !on;
+  $('undocut').disabled = !on || !hist.undo.length; $('redocut').disabled = !on || !hist.redo.length;
   $('keepa').value = cut.a.toFixed(1); $('keepb').value = cut.b.toFixed(1);
   $('keepa').max = $('keepb').max = cut.len.toFixed(1);
   const box = $('cuts');
@@ -1016,12 +1042,12 @@ function showCut() {
   });
   draw(); drawStrip();
 }
-function changed() { showCut(); clearTimeout(changed.t); changed.t = setTimeout(() => { rebuild(); resetView(); }, 150); }   // re-frame the shorter build
+function changed() { commit(); showCut(); clearTimeout(changed.t); changed.t = setTimeout(() => { rebuild(); resetView(); }, 150); }   // re-frame the shorter build
 
 $('keepa').onchange = () => { cut.a = Math.min(Math.max(+$('keepa').value || 0, 0), cut.b - 0.1); changed(); };
 $('keepb').onchange = () => { cut.b = Math.max(Math.min(+$('keepb').value || 0, cut.len), cut.a + 0.1); changed(); };
 $('addcut').onclick = () => { const m = (cut.a + cut.b) / 2; cut.list.push([m - 0.5, m + 0.5]); changed(); };
-$('resetcut').onclick = () => { resetCut(); rebuild(); resetView(); };
+$('resetcut').onclick = () => { cut.a = 0; cut.b = cut.len; cut.list = []; changed(); };
 
 const strip = $('strip'), sctx = strip.getContext('2d');
 function drawStrip() {
@@ -1052,6 +1078,11 @@ function drawStrip() {
   for (const v of [cut.a, cut.b]) { sctx.fillRect(X(v) - 2, 0, 4, H); sctx.fillRect(X(v) - 6, H / 2 - 10, 12, 20); }
   sctx.fillStyle = '#999'; sctx.font = '11px system-ui'; sctx.textAlign = 'left';
   sctx.fillText('0 s', 10, 12); sctx.textAlign = 'right'; sctx.fillText(cut.len.toFixed(1) + ' s', W - 10, 12);
+  if (result && songEnd()) {                           // the preview position, mapped back through the cuts
+    let t = cut.a + result.t0 + seekGt / 20;
+    for (const [x, y] of inside()) if (t >= x) t += y - x;
+    sctx.fillStyle = '#fff'; sctx.fillRect(X(Math.min(t, cut.b)) - 1, 0, 2, H);
+  }
 }
 
 // ---------- seek bar: where the preview plays from ----------
@@ -1076,6 +1107,7 @@ function drawSeek() {
   kctx.fillStyle = '#ddd'; kctx.font = '11px system-ui'; kctx.textBaseline = 'middle';
   kctx.textAlign = 'left'; kctx.fillText(fmt(seekGt), Math.min(x + 12, W - 120), H / 2);
   kctx.textAlign = 'right'; kctx.fillText(fmt(end), W - 10, H / 2);
+  drawStrip();
 }
 const seekAt = e => { const r = seek.getBoundingClientRect(); return Math.round(Math.min(Math.max((e.clientX - r.left - 8) / (r.width - 16), 0), 1) * songEnd()); };
 function showAt(gt) {                                  // light up and show the notes at gt while not playing
