@@ -503,6 +503,28 @@ def join_held(notes, rise):
     return out
 
 
+SCALE = (0, 2, 4, 5, 7, 9, 11)
+
+
+def key_fit(notes):
+    """Guess the major key (or its relative minor) the notes fit best, weighting each pitch by how long it sounds.
+    If most of the song fits it, move each note outside it a semitone toward the neighbour the song uses more.
+    (The website also uses the sung pitch's lean, from pitch bends this version leaves out.) -> (notes, key or None)"""
+    w = [0.0] * 12
+    for start, end, pitch, amp in notes:
+        w[pitch % 12] += end - start
+    fit = lambda k: sum(w[(k + d) % 12] for d in SCALE)
+    key = max(range(12), key=lambda k: (fit(k), -k))
+    if not sum(w) or fit(key) < 0.75 * sum(w):
+        return notes, None
+    out = []
+    for start, end, pitch, amp in notes:
+        if (pitch - key) % 12 not in SCALE:
+            pitch = pitch + 1 if w[(pitch + 1) % 12] >= w[(pitch - 1) % 12] else pitch - 1
+        out.append((start, end, pitch, amp))
+    return out, key
+
+
 def melody_only(notes):
     """Keep a note only if nothing higher is sounding when it starts: the top line (usually the singing or lead)."""
     return [n for n in notes if not any(o[2] > n[2] and o[0] <= n[0] < o[1] for o in notes)]
@@ -521,7 +543,7 @@ def snap_chords(notes, window):
     return out
 
 
-def detect_audio(path, strictness="standard", quiet=0, max_at_once=9, chord_ms=60, join="40", melody=False):
+def detect_audio(path, strictness="standard", quiet=0, max_at_once=9, chord_ms=60, join="40", melody=False, in_key=False):
     """Returns (mido messages for one piano part on channel 1, notes found, notes kept)."""
     import mido
     audio = load_audio(path)
@@ -529,6 +551,9 @@ def detect_audio(path, strictness="standard", quiet=0, max_at_once=9, chord_ms=6
         sys.exit("that audio is over 10 minutes long; trim it first (detection would take very long)")
     print(f"detecting notes in {len(audio) / SR:.1f} s of audio...")
     notes = snap_chords(join_held(frames_to_notes(*run_model(audio), *STRICTNESS[strictness]), JOIN[join]), chord_ms / 1000)
+    if in_key:
+        notes, key = key_fit(notes)
+        print("key: " + ("no clear key" if key is None else ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"][key] + " major"))
     if melody:
         notes = melody_only(notes)
     found = len(notes)
@@ -1600,6 +1625,7 @@ def main(argv=None):
                    help="audio: join a held note the detector split into quick repeats, unless a piece is louder "
                         "(quieter: only if not louder; 20/40: up to that %% louder; any; off)")
     p.add_argument("--melody", action="store_true", help="audio: keep only the top line (the singing or lead)")
+    p.add_argument("--in-key", action="store_true", help="audio: move notes outside the song's key into it")
     p.add_argument("--save-midi", action="store_true", help="audio: also save the detected notes as a .mid")
     p.add_argument("--keep", type=span, help="keep only this range, in seconds, e.g. 4-30")
     p.add_argument("--cut", type=span, action="append", default=[], help="remove this section, e.g. 12.5-14 (repeatable)")
@@ -1621,7 +1647,7 @@ def main(argv=None):
             sys.exit("--max-at-once must be 1 to 9 and --quiet 0 to 127")
         if not 0 <= a.chord_window <= 200:
             sys.exit("--chord-window must be 0 to 200 ms")
-        source, found, kept = detect_audio(a.midi, a.strictness, a.quiet, a.max_at_once, a.chord_window, a.join_held, a.melody)
+        source, found, kept = detect_audio(a.midi, a.strictness, a.quiet, a.max_at_once, a.chord_window, a.join_held, a.melody, a.in_key)
         if not kept:
             sys.exit("no notes were detected" + (" after the --quiet and --max-at-once filters" if found else ""))
         print(f"detected {found} notes ({a.strictness})" + (f", {kept} kept after the filters" if kept != found else ""))

@@ -170,6 +170,8 @@
   </div></details>
 
   <details class="group" id="g-detect" hidden><summary>Detection</summary><div class="body">
+    <label>In key <input id="inkey" type="checkbox"></label>
+    <small>Guesses the key and moves notes that fall outside it (usually a sung or hummed note between two notes) to the nearest note in the key. On for microphone recordings.</small>
     <label>Melody only <input id="melody" type="checkbox"></label>
     <small>Keeps only the top line at each moment (usually the singing or lead) and leaves out the chords and bass under it. Try it on full songs.</small>
     <label>Strictness <input id="strict" type="range" min="0" max="4" value="2"><output for="strict"></output></label>
@@ -347,7 +349,7 @@ $('record').onclick = async () => {
   label();
   status('Recording: sing or play, then press Stop.');
 };
-$('saverec').onclick = () => recording && download(recording.blob, 'recording.' + recording.ext);
+$('saverec').onclick = () => recording && download(recording.blob, saveName() + '.' + recording.ext);
 $('mediafile').onchange = e => { e.target.files[0] && detectFile(e.target.files[0]); e.target.value = ''; };
 
 let detected = null;
@@ -357,6 +359,52 @@ const STRICT_NAMES = ['loose', 'medium-loose', 'standard', 'medium-strict', 'str
 const DETECT_SWAP = { ...M.DATA.swap, harp: ['bell'] };
 // join held notes (same as ../midi2nb.py join_held): how much louder a piece may be and still join the note before it
 const JOIN = [null, 1, 1.2, 1.4, Infinity], JOIN_NAMES = ['off', 'only if quieter', 'up to 20% louder', 'up to 40% louder', 'always'];
+// in key (like ../midi2nb.py key_fit): guess the major key (or its relative minor) the notes fit best, weighting
+// each pitch by how long it sounds; if most of the song fits it, move each note outside it a semitone, the way the
+// sung pitch leaned (Basic Pitch's bends, measured against the song's own average lean) or else toward the
+// neighbour the song uses more. Returns { notes, key, moved }.
+const SCALE = [0, 2, 4, 5, 7, 9, 11], KEY_NAMES = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+function inKey(notes) {
+  const w = Array(12).fill(0);
+  for (const n of notes) w[n.pitchMidi % 12] += n.durationSeconds;
+  const total = w.reduce((a, b) => a + b, 0), fit = k => SCALE.reduce((a, d) => a + w[(k + d) % 12], 0);
+  let key = 0;
+  for (let k = 1; k < 12; k++) if (fit(k) > fit(key)) key = k;
+  if (!total || fit(key) < 0.75 * total) return { notes, key: null, moved: 0 };   // not clearly in one key
+  const inside = p => SCALE.includes((p - key + 12) % 12);
+  const lean = n => n.pitchBends && n.pitchBends.length ? n.pitchBends.reduce((a, b) => a + b, 0) / n.pitchBends.length / 3 : null;
+  const leans = notes.map(lean).filter(v => v !== null).sort((a, b) => a - b), mid = leans.length ? leans[leans.length >> 1] : 0;
+  let moved = 0;
+  notes = notes.map(n => {
+    if (inside(n.pitchMidi)) return n;
+    const l = lean(n) === null ? 0 : lean(n) - mid, up = n.pitchMidi + 1, down = n.pitchMidi - 1;
+    moved++;
+    return { ...n, pitchMidi: l > 0 ? up : l < 0 ? down : w[up % 12] >= w[down % 12] ? up : down };
+  });
+  return { notes, key, moved };
+}
+// one note at a time (microphone recordings: one voice). A short, weaker note right before a note within 2
+// semitones is the voice sliding into it: dropped. Notes that overlap a little are trimmed; a note mostly
+// under another (an octave ghost) loses to the louder one.
+// ponytail: fixed limits (0.15 s, 0.75 as loud, 0.05 s gap) picked on one hummed recording; tune if singing differs.
+function oneAtATime(notes) {
+  notes = [...notes].sort((a, b) => a.startTimeSeconds - b.startTimeSeconds);
+  const end = n => n.startTimeSeconds + n.durationSeconds;
+  notes = notes.filter((n, i) => {
+    const next = notes[i + 1];
+    return !(next && n.durationSeconds < 0.15 && n.amplitude < 0.75 * next.amplitude &&
+      next.startTimeSeconds - end(n) < 0.05 && next.startTimeSeconds >= n.startTimeSeconds && Math.abs(next.pitchMidi - n.pitchMidi) <= 2);
+  });
+  const out = [];
+  for (const n of notes) {
+    const last = out[out.length - 1];
+    if (!last || n.startTimeSeconds >= end(last) - 0.02) { out.push(n); continue; }
+    if (end(last) - n.startTimeSeconds < 0.5 * Math.min(n.durationSeconds, last.durationSeconds))
+      out[out.length - 1] = { ...last, durationSeconds: n.startTimeSeconds - last.startTimeSeconds }, out.push(n);
+    else if (n.amplitude > last.amplitude) out[out.length - 1] = n;
+  }
+  return out;
+}
 // melody only (same as ../midi2nb.py melody_only): a note stays only if nothing higher is sounding when it starts
 function melodyOnly(notes) {
   return notes.filter(n => !notes.some(o => o.pitchMidi > n.pitchMidi && o.startTimeSeconds <= n.startTimeSeconds && n.startTimeSeconds < o.startTimeSeconds + o.durationSeconds));
@@ -385,6 +433,13 @@ function applyDetection(first = false) {
     if (groupStart !== null && n.startTimeSeconds - groupStart < win) return { ...n, durationSeconds: n.durationSeconds + n.startTimeSeconds - groupStart, startTimeSeconds: groupStart };
     groupStart = n.startTimeSeconds; return n;
   });
+  if (detected.mic) notes = oneAtATime(notes);
+  let keyNote = '';
+  if ($('inkey').checked) {
+    const k = inKey(notes);
+    notes = k.notes;
+    keyNote = k.key === null ? ', no clear key' : k.moved ? `, ${k.moved} moved into ${KEY_NAMES[k.key]} major` : `, all in ${KEY_NAMES[k.key]} major`;
+  }
   if ($('melody').checked) notes = melodyOnly(notes);
   const found = notes.length, quiet = +$('quiet').value, maxAt = +$('maxat').value;
   notes = notes.filter(n => n.amplitude * 127 >= quiet);
@@ -408,7 +463,7 @@ function applyDetection(first = false) {
   msgs = list;
   if (first) newSong(); else rebuild();
   const kept = found - notes.length;
-  if (result) status(`${fileName}: ${found} notes detected${kept ? `, ${notes.length} kept after the quiet and max-at-once filters` : ''}.`);
+  if (result) status(`${fileName}: ${found} notes detected${keyNote}${kept ? `, ${notes.length} kept after the quiet and max-at-once filters` : ''}.`);
 }
 for (const id of ['strict', 'join', 'chord', 'quiet', 'maxat']) {
   const out = document.querySelector(`output[for=${id}]`);
@@ -445,6 +500,7 @@ async function detectFile(file, mic = false) {
       p => status(`Detecting notes: ${Math.round(p * 100)}%`));
     const notes = mod.noteFramesToTime(mod.addPitchBendsToNoteEvents(contours, mod.outputToNotesPoly(frames, onsets, 0.25, 0.25, 5)));
     detected = { frames, onsets, contours, mic };       // the slow part is done; sliders only redo the rest
+    $('inkey').checked = !!mic;
     fileName = file.name.replace(/\.[^.]+$/, '') || 'detected';
     $('g-detect').hidden = false;
     $('g-detect').open = true;
@@ -504,7 +560,7 @@ $('example').onclick = () => {
 
 // ---------- settings ----------
 for (const id of ['hz', 'swap', 'loop', 'compact']) $(id).onchange = () => rebuild();
-$('melody').onchange = () => detected && applyDetection();
+$('melody').onchange = $('inkey').onchange = () => detected && applyDetection();
 // building block pickers: same lists as the Python version (nbdata.json)
 // average colors of each block's top texture in Minecraft 26.3 (measured from the game's own textures)
 const BLOCK_COLORS = {
@@ -1081,9 +1137,11 @@ function drawSeek() {
   const x = 8 + Math.min(seekGt / end, 1) * (W - 16);
   kctx.fillStyle = '#2a2a31'; kctx.fillRect(8, H / 2 - 2, W - 16, 4);
   kctx.fillStyle = '#e6739f'; kctx.fillRect(8, H / 2 - 2, x - 8, 4);
-  kctx.fillRect(x - 2, 2, 4, H - 4);
+  const bx = Math.round(x - 8), by = Math.round(H / 2 - 8);   // a note block handle, like the sliders'
+  kctx.fillStyle = '#0008'; kctx.fillRect(bx, by + 1, 16, 16);
+  [['#583224', 0], ['#7a4a33', 1], ['#2b1a12', 2], ['#e6739f', 3]].forEach(([c, i]) => { kctx.fillStyle = c; kctx.fillRect(bx + 2 * i, by + 2 * i, 16 - 4 * i, 16 - 4 * i); });
   kctx.fillStyle = '#ddd'; kctx.font = '11px system-ui'; kctx.textBaseline = 'middle';
-  kctx.textAlign = 'left'; kctx.fillText(fmt(seekGt), Math.min(x + 6, W - 120), H / 2);
+  kctx.textAlign = 'left'; kctx.fillText(fmt(seekGt), Math.min(x + 12, W - 120), H / 2);
   kctx.textAlign = 'right'; kctx.fillText(fmt(end), W - 10, H / 2);
 }
 const seekAt = e => { const r = seek.getBoundingClientRect(); return Math.round(Math.min(Math.max((e.clientX - r.left - 8) / (r.width - 16), 0), 1) * songEnd()); };

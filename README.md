@@ -11,7 +11,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 - Search for a song: Find a song searches [BitMidi](https://bitmidi.com), a free MIDI library (mostly classics, games and older pop), and one click loads a result. For newer songs, the same search opens on [Noteblock World](https://noteblock.world), where people share songs already arranged for note blocks.
 - Drop in a Note Block Studio song (`.nbs`, like the ones you download from Noteblock World). Each instrument in it becomes its own part, and every note keeps the instrument and pitch it was written with.
 - Drop in an audio or video file (mp3, wav, mp4, webm and more). Spotify's Basic Pitch model detects the notes as one piano part.
-- Record from your microphone: sing, hum or play, press Stop, and the notes are detected the same way. A recording is one instrument (piano, or whichever you pick); the whole tune moves by octaves to fit it, and you can save the recording.
+- Record from your microphone: sing, hum or play, press Stop, and the notes are detected the same way. A recording is one instrument (piano, or whichever you pick); the whole tune moves by octaves to fit it, and you can save the recording (under the name in the Name box). A recording keeps one note at a time, so a voice sliding into a note or a ghost note an octave up is left out, and In key is on.
 
 **Pick a layout**
 - **Minecart track** (default): sit in the cart, press the button, and ride beside the notes as they play, out and back. Fast parts are spread over more lanes, stacked upward in levels of 2 like shelves (4 blocks apart), so every note stays close to the rail.
@@ -23,7 +23,7 @@ Turn a MIDI file, a recording or a video into a Minecraft Java 26.3 note block b
 - Transpose, 20 Hz or 10 Hz timing, sustain for held notes.
 - Notes outside an instrument's two octaves move to a related instrument, or by octaves.
 - Cut it: keep one range and remove sections, on a timeline under the map.
-- For detected audio: Melody only (keep just the top line, usually the singing or lead, and leave out the chords and bass under it), strictness, joining held notes the detector split into quick repeats, chord snapping, a quiet-note cutoff and a max-notes-at-once limit.
+- For detected audio: In key (guess the song's key and move notes that land outside it, like a hummed note between two notes, to the nearest note in it), Melody only (keep just the top line, usually the singing or lead, and leave out the chords and bass under it), strictness, joining held notes the detector split into quick repeats, chord snapping, a quiet-note cutoff and a max-notes-at-once limit.
 
 **Pick the blocks**
 - Swap the floor, beat and arm blocks (smooth stone, white and light gray concrete by default) for cheaper or nicer ones: cobblestone, stone bricks, deepslate, quartz, any concrete color and more. The floor can also be glass or stained glass.
@@ -53,7 +53,7 @@ The same generator as a command line tool, with the same output as the website f
     python midi2nb.py song.mid
     python midi2nb.py song.nbs --level beginner
     python midi2nb.py clip.mp3 --strictness standard --save-midi
-    python midi2nb.py song.mp3 --melody
+    python midi2nb.py song.mp3 --melody --in-key
     python midi2nb.py song.mid --layout snake --keep 4-30 --cut 12-14 --mcfunction
     python midi2nb.py song.mid --floor-block cobblestone --beat-block quartz_block --arm-block blue_concrete
     python midi2nb.py song.mid --layout snake --loop --floor-block glass --instrument-block bass=spruce_planks

@@ -199,6 +199,10 @@ if __name__ == "__main__":
     assert [n[0] for n in snapped] == [1.00, 1.00, 1.07, 1.50], snapped     # 1.07 is 70 ms after the group's start
     line = [(0, 1, 72, .5), (0, 2, 60, .5), (0.5, 1, 64, .5), (1, 2, 76, .5), (1.5, 2, 67, .5)]
     assert m.melody_only(line) == [(0, 1, 72, .5), (1, 2, 76, .5)]   # under a higher note: dropped
+    tune = [(i, i + 1, p, .5) for i, p in enumerate([58, 60, 62, 63, 65, 62, 58, 61, 57])]   # B flat major, one C#
+    fixed, key = m.key_fit(tune)
+    assert key == 10 and [n[2] for n in fixed] == [58, 60, 62, 63, 65, 62, 58, 62, 57], (key, fixed)   # C# -> D (used more)
+    assert m.key_fit([(i, i + 1, 60 + i, .5) for i in range(12)])[1] is None                 # chromatic: left alone
     s = {0: {("harp", 1): 90, ("harp", 2): 40, ("bass", 3): 45.0}}
     assert m.budget(s, 2) == 1 and s[0] == {("harp", 1): 90, ("bass", 3): 45.0}
     with tempfile.TemporaryDirectory() as tmp:
