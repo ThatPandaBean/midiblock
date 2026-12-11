@@ -171,7 +171,8 @@
 
   <details class="group" id="g-detect" hidden><summary>Detection</summary><div class="body">
     <label>In key <input id="inkey" type="checkbox"></label>
-    <small>Guesses the key and moves notes that fall outside it (usually a sung or hummed note between two notes) to the nearest note in the key. On for microphone recordings.</small>
+    <label>Key <select id="key"><option value="">Auto</option></select></label>
+    <small>Guesses the key and moves notes that fall outside it (usually a sung or hummed note between two notes) to the nearest note in the key. On for microphone recordings. If it still sounds off, pick the next key in the list: the best guesses come first.</small>
     <label>Melody only <input id="melody" type="checkbox"></label>
     <small>Keeps only the top line at each moment (usually the singing or lead) and leaves out the chords and bass under it. Try it on full songs.</small>
     <label>Strictness <input id="strict" type="range" min="0" max="4" value="2"><output for="strict"></output></label>
@@ -362,15 +363,16 @@ const JOIN = [null, 1, 1.2, 1.4, Infinity], JOIN_NAMES = ['off', 'only if quiete
 // in key (like ../midi2nb.py key_fit): guess the major key (or its relative minor) the notes fit best, weighting
 // each pitch by how long it sounds; if most of the song fits it, move each note outside it a semitone, the way the
 // sung pitch leaned (Basic Pitch's bends, measured against the song's own average lean) or else toward the
-// neighbour the song uses more. Returns { notes, key, moved }.
+// neighbour the song uses more. chosen: a key number to use instead of the guess.
+// Returns { notes, key, moved, ranking: every key, best fit first }.
 const SCALE = [0, 2, 4, 5, 7, 9, 11], KEY_NAMES = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
-function inKey(notes) {
+function inKey(notes, fine = null, chosen = null) {
+  if (fine) return snapToKey(notes, fine, chosen);
   const w = Array(12).fill(0);
   for (const n of notes) w[n.pitchMidi % 12] += n.durationSeconds;
   const total = w.reduce((a, b) => a + b, 0), fit = k => SCALE.reduce((a, d) => a + w[(k + d) % 12], 0);
-  let key = 0;
-  for (let k = 1; k < 12; k++) if (fit(k) > fit(key)) key = k;
-  if (!total || fit(key) < 0.75 * total) return { notes, key: null, moved: 0 };   // not clearly in one key
+  const ranking = [...Array(12).keys()].sort((a, b) => fit(b) - fit(a) || a - b), key = chosen ?? ranking[0];
+  if (chosen === null && (!total || fit(key) < 0.75 * total)) return { notes, key: null, moved: 0, ranking };   // not clearly in one key
   const inside = p => SCALE.includes((p - key + 12) % 12);
   const lean = n => n.pitchBends && n.pitchBends.length ? n.pitchBends.reduce((a, b) => a + b, 0) / n.pitchBends.length / 3 : null;
   const leans = notes.map(lean).filter(v => v !== null).sort((a, b) => a - b), mid = leans.length ? leans[leans.length >> 1] : 0;
@@ -381,7 +383,74 @@ function inKey(notes) {
     moved++;
     return { ...n, pitchMidi: l > 0 ? up : l < 0 ? down : w[up % 12] >= w[down % 12] ? up : down };
   });
-  return { notes, key, moved };
+  return { notes, key, moved, ranking };
+}
+// a voice's own tuning can sit between two piano notes and drift, so rounding each note flips some of them
+// off key. For a recording (fine: each note's measured pitch, in fractional semitones) find the key and the
+// singer's tuning offset that fit the notes best together, then put every note on the nearest note of that key.
+// A singer halfway between two keys fits both about equally on closeness alone. The wrong one usually merges
+// notes that were hummed a step apart into one, so each merged step adds to the cost; the Key picker is there
+// for when it still guesses wrong.
+// ponytail: 0.25 per merged step, picked on two hummed recordings (0.2 to 0.3 got both right); retune with more.
+function snapToKey(notes, fine, chosen) {
+  const fits = [];
+  for (let k = 0; k < 12; k++) {
+    let bestK = null;
+    for (let c = -0.4; c < 0.41; c += 0.05) {         // up to 0.4 semitone: further is really the next key
+      let cost = 0, prev = null;
+      notes.forEach((n, i) => {
+        const p = nearestInKey(fine[i] - c, k), d = p - (fine[i] - c);
+        cost += n.durationSeconds * d * d;
+        if (prev && Math.abs(fine[i] - prev.f) > 0.5 && p === prev.p) cost += 0.25;
+        prev = { f: fine[i], p };
+      });
+      if (!bestK || cost < bestK.cost - 1e-9) bestK = { cost, c, k };
+    }
+    fits.push(bestK);
+  }
+  fits.sort((a, b) => a.cost - b.cost || a.k - b.k);
+  const best = chosen === null ? fits[0] : fits.find(f => f.k === chosen), ranking = fits.map(f => f.k);
+  let moved = 0;
+  notes = notes.map((n, i) => { const p = nearestInKey(fine[i] - best.c, best.k); if (p !== n.pitchMidi) moved++; return { ...n, pitchMidi: p }; });
+  return { notes, key: best.k, moved, ranking };
+}
+function nearestInKey(f, k) {
+  let p = Math.round(f);
+  if (!SCALE.includes(((p - k) % 12 + 12) % 12)) p = f > p ? p + 1 : p - 1;   // between two key notes: the closer one
+  return p;
+}
+// each note's pitch in a one-voice recording, measured with YIN (de Cheveigne and Kawahara 2002) on the audio at
+// 11025 Hz: the median of the steady middle of the note, in fractional MIDI notes. Basic Pitch finds when notes
+// start and end; its own fine pitch leans sharp by a varying amount. Falls back to Basic Pitch's note if the
+// voice is not clear there or the two disagree by more than 2 semitones (an octave slip).
+function measurePitches(notes, audio) {
+  const x = new Float32Array(audio.length >> 1);
+  for (let i = 0; i < x.length; i++) x[i] = (audio[2 * i] + audio[2 * i + 1]) / 2;
+  const SR = 11025, W = 512, MIN = 11, MAX = 184;       // 60 to 1000 Hz
+  const d = new Float32Array(MAX + 1);
+  return notes.map(n => {
+    const found = [];
+    const a = Math.round((n.startTimeSeconds + Math.min(0.04, n.durationSeconds / 4)) * SR);
+    const b = Math.round((n.startTimeSeconds + n.durationSeconds - Math.min(0.04, n.durationSeconds / 4)) * SR);
+    for (let s = a; s + W + MAX < x.length && s <= Math.max(a, b - W); s += 110) {
+      let sum = 0, tau = -1;
+      for (let t = 1; t <= MAX; t++) {
+        let v = 0;
+        for (let j = 0; j < W; j++) { const e = x[s + j] - x[s + j + t]; v += e * e; }
+        sum += v; d[t] = v * t / (sum || 1);
+      }
+      for (let t = MIN; t < MAX; t++) if (d[t] < 0.15) {
+        while (t + 1 < MAX && d[t + 1] < d[t]) t++;
+        const den = d[t - 1] - 2 * d[t] + d[t + 1];      // parabola through the dip: a fraction of a sample
+        tau = t + (den > 0 ? (d[t - 1] - d[t + 1]) / (2 * den) : 0);
+        break;
+      }
+      if (tau > 0) found.push(69 + 12 * Math.log2(SR / tau / 440));
+    }
+    found.sort((p, q) => p - q);
+    const m = found.length ? found[found.length >> 1] : null;
+    return m !== null && Math.abs(m - n.pitchMidi) <= 2 ? m : n.pitchMidi;
+  });
 }
 // one note at a time (microphone recordings: one voice). A short, weaker note right before a note within 2
 // semitones is the voice sliding into it: dropped. Notes that overlap a little are trimmed; a note mostly
@@ -436,7 +505,12 @@ function applyDetection(first = false) {
   if (detected.mic) notes = oneAtATime(notes);
   let keyNote = '';
   if ($('inkey').checked) {
-    const k = inKey(notes);
+    const k = inKey(notes, detected.mic ? measurePitches(notes, detected.audio) : null, $('key').value === '' ? null : +$('key').value);
+    const sel = $('key'), was = sel.value, ord = ['best fit', '2nd guess', '3rd guess'];
+    sel.textContent = '';
+    sel.add(new Option(`Auto (${KEY_NAMES[k.ranking[0]]} major)`, ''));
+    k.ranking.forEach((key, i) => sel.add(new Option(`${KEY_NAMES[key]} major${ord[i] ? ` (${ord[i]})` : ''}`, key)));
+    sel.value = was;
     notes = k.notes;
     keyNote = k.key === null ? ', no clear key' : k.moved ? `, ${k.moved} moved into ${KEY_NAMES[k.key]} major` : `, all in ${KEY_NAMES[k.key]} major`;
   }
@@ -499,8 +573,9 @@ async function detectFile(file, mic = false) {
     await model.evaluateModel(mono, (f, o, c) => { frames.push(...f); onsets.push(...o); contours.push(...c); },
       p => status(`Detecting notes: ${Math.round(p * 100)}%`));
     const notes = mod.noteFramesToTime(mod.addPitchBendsToNoteEvents(contours, mod.outputToNotesPoly(frames, onsets, 0.25, 0.25, 5)));
-    detected = { frames, onsets, contours, mic };       // the slow part is done; sliders only redo the rest
+    detected = { frames, onsets, contours, mic, audio: mono };   // the slow part is done; sliders only redo the rest
     $('inkey').checked = !!mic;
+    $('key').value = ''; $('key').disabled = !mic;
     fileName = file.name.replace(/\.[^.]+$/, '') || 'detected';
     $('g-detect').hidden = false;
     $('g-detect').open = true;
@@ -560,7 +635,8 @@ $('example').onclick = () => {
 
 // ---------- settings ----------
 for (const id of ['hz', 'swap', 'loop', 'compact']) $(id).onchange = () => rebuild();
-$('melody').onchange = $('inkey').onchange = () => detected && applyDetection();
+$('melody').onchange = $('key').onchange = () => detected && applyDetection();
+$('inkey').onchange = () => { $('key').disabled = !$('inkey').checked; if (detected) applyDetection(); };
 // building block pickers: same lists as the Python version (nbdata.json)
 // average colors of each block's top texture in Minecraft 26.3 (measured from the game's own textures)
 const BLOCK_COLORS = {
