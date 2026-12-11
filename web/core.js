@@ -1170,7 +1170,31 @@ function wire3(conns) {
 
 // dust along 3D pts (may climb), a 1-tick repeater whenever the signal would fade (flat straight non-tap cells only);
 // taps: Map('x,y,z' -> side the lane leaves by); returns Map(tap -> redstone ticks after the source is powered)
+// dust cells that touch without being path neighbours join in Minecraft, so the signal skips the stretch between
+// them: leave it out unless a lane taps it (cut_shortcuts)
+function cutShortcuts(b, pts, taps) {
+  const key = p => p.join(',');
+  for (;;) {
+    const where = new Map(pts.map((p, i) => [key(p), i]));
+    const solid = new Set([...pts.map(([x, y, z]) => key([x, y - 1, z])), ...b.blocks.keys()]);
+    let best = null;
+    pts.forEach(([x, y, z], i) => {
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const dy of [0, 1]) {
+        const j = where.get(key([x + dx, y + dy, z + dz]));
+        if (j === undefined || Math.abs(i - j) === 1) continue;
+        if (dy && (solid.has(key([x, y + 1, z])) || where.has(key([x, y + 1, z])))) continue;
+        const lo = Math.min(i, j), hi = Math.max(i, j);
+        if (pts.slice(lo + 1, hi).some(q => taps.has(key(q)))) continue;
+        if (!best || hi - lo > best[1] - best[0]) best = [lo, hi];
+      }
+    });
+    if (!best) return pts;
+    pts = [...pts.slice(0, best[0] + 1), ...pts.slice(best[1])];
+  }
+}
+
 function placeStackFeeder(b, pts, din, taps) {
+  pts = cutShortcuts(b, pts, taps);
   const n = pts.length, key = p => p.join(',');
   const d = pts.map((p, i) => i < n - 1 ? [pts[i + 1][0] - p[0], pts[i + 1][2] - p[2]] : null);
   const dirin = [din, ...d.slice(0, -1)], same = (u, v) => u && v && u[0] === v[0] && u[1] === v[1];

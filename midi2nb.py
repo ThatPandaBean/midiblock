@@ -1486,12 +1486,38 @@ def wire3(conns):
     return "redstone_wire[" + ",".join(f"{n}={sides.get(n, 'none')}" for n in ("east", "north", "south", "west")) + ",power=0]"
 
 
+def cut_shortcuts(b, pts, taps):
+    """Dust cells that touch without being path neighbours join in Minecraft, so the signal skips the stretch of
+    path between them (a staircase's top beside the wire coming back, say). Leave that stretch out unless a lane
+    taps it: the same signal and timing with fewer blocks."""
+    pts = list(pts)
+    while True:
+        where = {p: i for i, p in enumerate(pts)}
+        solid = {(x, y - 1, z) for x, y, z in pts} | set(b.blocks)
+        best = None
+        for i, (x, y, z) in enumerate(pts):
+            for (dx, dz) in DIRS:
+                for dy in (0, 1):
+                    j = where.get((x + dx, y + dy, z + dz))
+                    if j is None or abs(i - j) == 1 or (dy and ((x, y + 1, z) in solid or (x, y + 1, z) in where)):
+                        continue
+                    lo, hi = min(i, j), max(i, j)
+                    if any(q in taps for q in pts[lo + 1:hi]):
+                        continue
+                    if best is None or hi - lo > best[1] - best[0]:
+                        best = (lo, hi)
+        if best is None:
+            return pts
+        pts = pts[:best[0] + 1] + pts[best[1]:]
+
+
 def place_stack_feeder(b, pts, din, taps):
     """Dust along pts (3D, may climb), entering the first point moving din, with a 1-tick repeater whenever the
     signal would fade (only on flat straight cells that are not taps). taps: {(x, y, z): side the lane leaves by}.
     Where two dust cells that are not neighbours on the path still touch (side by side, or one step up with air
     above the lower one), Minecraft joins them: no repeater goes between them, so the shortcut can't change the
     timing. Returns {tap: redstone ticks after the source is powered}."""
+    pts = cut_shortcuts(b, pts, taps)
     n = len(pts)
     d = [((pts[i + 1][0] - p[0], pts[i + 1][2] - p[2]) if i < n - 1 else None) for i, p in enumerate(pts)]
     dirin = [din] + d[:-1]
