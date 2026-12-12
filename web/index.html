@@ -25,7 +25,7 @@
   .group > summary::after { content: '+'; color: #999 }
   .group[open] > summary::after { content: '-' }
   .body { display: flex; flex-direction: column; gap: 8px; padding: 2px 10px 10px }
-  #drop { position: absolute; inset: 16px; display: grid; place-content: center; gap: 8px; text-align: center; border: 2px dashed #666; border-radius: 16px; cursor: pointer; background: #0b0b0c }
+  #drop { position: absolute; inset: 16px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; padding: 0 20px; gap: 8px; text-align: center; white-space: normal; border: 2px dashed #666; border-radius: 16px; cursor: pointer; background: #0b0b0c }
   #drop.over, #drop:hover { border-color: #e6739f; background: #1a0b11 }
   #drop[hidden], [hidden] { display: none !important }
   #status { position: absolute; left: 50%; transform: translateX(-50%); bottom: 8px; max-width: 90%; text-align: center; padding: 4px 12px; border-radius: 8px; background: #000c; color: #ddd; pointer-events: none }
