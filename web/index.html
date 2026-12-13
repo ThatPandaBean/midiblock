@@ -884,15 +884,30 @@ function download(blob, name) {
 }
 // the name typed above the save buttons, without characters file systems refuse
 const saveName = () => $('savename').value.trim().replace(/\.(schem|mcfunction)$/i, '').replace(/[\\/:*?"<>|]+/g, '_') || fileName;
-$('save').onclick = async () => {
-  if (result) download(new Blob([await M.gzip(result.nbt.bytes)], { type: 'application/octet-stream' }), saveName() + '.schem');
-};
-$('savelm').onclick = async () => {
-  if (result) download(new Blob([await M.gzip(M.litematic(result.build, saveName()))], { type: 'application/octet-stream' }), saveName() + '.litematic');
-};
+// Chrome and Edge ask where to put the file (and reopen in the folder used last); other browsers download it.
+// The window opens first, while the click still counts, and make() gets the name typed in it.
+async function save(name, ext, type, make) {
+  if (!result) return;
+  const { build, nbt } = result;                       // what was on screen when the button was pressed
+  const data = async file => new Blob([await make(file.replace(/\.(schem|litematic|mcfunction)$/i, ''), build, nbt)], { type });
+  if (window.showSaveFilePicker) {
+    try {
+      const handle = await showSaveFilePicker({ id: 'midiblock', suggestedName: name + ext, types: [{ accept: { [type]: [ext] } }] });
+      const out = await handle.createWritable();
+      await out.write(await data(handle.name));
+      await out.close();
+      return status(`Saved ${handle.name}`);
+    } catch (e) {
+      if (e.name === 'AbortError') return;             // the window was closed: nothing to save
+    }                                                  // not allowed here: download instead
+  }
+  download(await data(name + ext), name + ext);
+}
+$('save').onclick = () => save(saveName(), '.schem', 'application/octet-stream', (n, build, nbt) => M.gzip(nbt.bytes));
+$('savelm').onclick = () => save(saveName(), '.litematic', 'application/octet-stream', (n, build) => M.gzip(M.litematic(build, n)));
 $('savefn').onclick = () => {
   const name = saveName().toLowerCase().replace(/[^a-z0-9_.-]+/g, '_') || 'song';   // function names must be lowercase
-  if (result) download(new Blob([M.mcfunction(result.build)], { type: 'text/plain' }), name + '.mcfunction');
+  save(name, '.mcfunction', 'text/plain', (n, build) => M.mcfunction(build));
 };
 
 // ---------- top-down map ----------
